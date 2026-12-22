@@ -55,6 +55,11 @@ const KEEP_HOLD_AFTER_WRITE_MS = 15000;
 const SHARED_READING_MS = 2000;
 // The entry, among the rooms' writes, that stands for the two switch tiles.
 const SWITCH_TILES = 'switch tiles';
+// The standby Screen light: its fixed subtype, Warmup's highest level, and what
+// On sends when no level above 0 is known.
+const SCREEN_SUBTYPE = 'screen';
+const MAX_SCREEN_LEVEL = 10;
+const DEFAULT_SCREEN_LEVEL = 5;
 const HOLD_MODES = ['permanent', 'timed'];
 const DEFAULT_REFRESH_SECONDS = 60;
 const MIN_REFRESH_SECONDS = 30;
@@ -214,6 +219,9 @@ function warmup4iePlatform(log, config = {}, api) {
   // storage dir — worth having on an SD-card host. Only affects Eve.app's
   // graphs; every HomeKit characteristic behaves identically either way.
   this.disableHistory = Boolean(config.disableHistory);
+  // The one toggle that is off unless set: a dimmable light per thermostat for
+  // the brightness of its screen in standby.
+  this.enableScreenBrightness = Boolean(config.enableScreenBrightness);
 
   // Runtime state — persists for the lifetime of this platform instance only.
   // The client, once a start has succeeded; until then every change is refused.
@@ -226,12 +234,16 @@ function warmup4iePlatform(log, config = {}, api) {
   // whose cloud call has not started, oldest first. Off, shutdown() and a newer
   // temperature all look here. See handleTargetTemperatureSet.
   this._unsentTemperatures = new Map();
+  // Map<screenKey, {change, timer, promise, resolve, reject}> — Screen light
+  // changes still in their wait. See handleScreenSet.
+  this._unsentScreens = new Map();
   // Map<UUID, Promise> — tail of the serialized cloud-write chain for each
   // accessory. See enqueueAccessoryWrite: without it two writes for the same
   // room can be in flight simultaneously and land out of order.
   this._writeChains = new Map();
   // Map<UUID, {pending, settledAt}> — per-room writes, so that a reading older
   // than one of them, or too soon after it, is never shown. See isStaleReading.
+  // The switch tiles and each Screen light have entries of their own.
   this._roomWrites = new Map();
   // Map<UUID, {mode, write, timer}> — rooms given a mode that drops a
   // temperature within the last SLIDER_DEBOUNCE_MS. See openDropWindow.
@@ -314,7 +326,10 @@ warmup4iePlatform.prototype = {
       this.log.info('Found %s room(s)', rooms.length);
       logSensorModes(this, rooms);
       this.reconcileAccessories(rooms);
-      rooms.forEach((room) => rememberHold(this, room, performance.now()));
+      rooms.forEach((room) => {
+        rememberHold(this, room, performance.now());
+        showScreen(this, room, performance.now());
+      });
       this.reconcileLocationAccessories();
       this.startPolling();
     });
@@ -390,6 +405,7 @@ warmup4iePlatform.prototype = {
         this.accessories.delete(accUuid);
         this._writeChains.delete(accUuid);
         this._roomWrites.delete(accUuid);
+        this._roomWrites.delete(screenKey(accUuid));
         this._lastModes.delete(accUuid);
       }
     }
@@ -455,6 +471,8 @@ warmup4iePlatform.prototype = {
         this.reconcileAccessories(rooms, isStale);
       }
       rooms.forEach((room) => {
+        // By its own changes: one to the room does not hold the light back.
+        showScreen(this, room, requestedAt);
         if (isStale(uuidForRoom(room.roomId))) return;
         updateAccessoryState(this, room);
         rememberHold(this, room, requestedAt);
@@ -492,6 +510,13 @@ warmup4iePlatform.prototype = {
     }
     for (const dropWindow of this._dropWindows.values()) clearTimeout(dropWindow.timer);
     this._dropWindows.clear();
+    // A screen change still in its wait is dropped. One already queued is sent,
+    // as a child lock is.
+    for (const entry of this._unsentScreens.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(notReadyError());
+    }
+    this._unsentScreens.clear();
     // The queues stay: what is already in them is still sent, in order. A
     // decision waiting to read its room goes on at once, without reading.
     this._pauses.forEach((release) => release());
@@ -643,6 +668,20 @@ function attachAccessoryServices(platform, accessory, room) {
     }
   }
 
+  // The standby screen brightness as a dimmable light, only when asked for. A
+  // room that reports no level gets none; a light already there stays, as a
+  // reading can lack the level for a while. Not linked to the Thermostat:
+  // linking broke renaming in 3.10.3.
+  let light = accessory.getService(Service.Lightbulb);
+  if (!platform.enableScreenBrightness) {
+    if (light) accessory.removeService(light);
+  } else {
+    if (!light && Number.isFinite(room.standbyBrightness)) {
+      light = accessory.addService(Service.Lightbulb, `${room.roomName} Screen`, SCREEN_SUBTYPE);
+    }
+    if (light) light.getCharacteristic(Characteristic.Brightness).setProps({ minStep: 10 });
+  }
+
   // Eve.Energy.TotalConsumption — cumulative kWh shown in Eve.app's
   // long-term energy graph. The custom characteristic is auto-added on
   // first updateValue, but adding it explicitly here makes it visible
@@ -700,6 +739,14 @@ function bindHandlers(platform, accessory) {
       .onSet((value) => handleChildLockSet(platform, accessory, value));
   }
 
+  const light = accessory.getService(Service.Lightbulb);
+  if (light) {
+    light.getCharacteristic(Characteristic.On)
+      .onSet((value) => handleScreenSet(platform, accessory, { on: Boolean(value) }));
+    light.getCharacteristic(Characteristic.Brightness)
+      .onSet((value) => handleScreenSet(platform, accessory, { percent: value }));
+  }
+
   const sw = accessory.getService(Service.Switch);
   const spec = LOCATION_SWITCHES.find((candidate) => candidate.kind === accessory.context.kind);
   if (sw && spec) {
@@ -732,6 +779,22 @@ function rememberHold(platform, room, requestedAt) {
   const writes = platform._roomWrites.get(accessory.UUID);
   if (writes && requestedAt - writes.settledAt < KEEP_HOLD_AFTER_WRITE_MS) return;
   accessory.context.chosenTemp = room.targetTemp;
+}
+
+// Puts a reading's standby brightness on the Screen light, and keeps the last
+// level above 0 for On. Warmup's levels are 0 to 10; anything else is not shown.
+function showScreen(platform, room, requestedAt) {
+  const accessory = platform.accessories.get(uuidForRoom(room.roomId));
+  const light = accessory && accessory.getService(Service.Lightbulb);
+  const level = room.standbyBrightness;
+  if (!light || !Number.isInteger(level) || level < 0 || level > MAX_SCREEN_LEVEL) return;
+  if (isStaleReading(platform, screenKey(accessory.UUID), requestedAt)) return;
+
+  if (level > 0) accessory.context.screenLevel = level;
+  light.getCharacteristic(Characteristic.On).updateValue(level > 0);
+  // An off light goes on showing the level that On brings back.
+  light.getCharacteristic(Characteristic.Brightness)
+    .updateValue(10 * (level || accessory.context.screenLevel || DEFAULT_SCREEN_LEVEL));
 }
 
 function pushRoomState(accessory, room) {
@@ -1269,6 +1332,57 @@ async function handleChildLockSet(platform, accessory, value) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The Screen light: the standby screen brightness in ten steps. It is no mode,
+// so it leaves the room's record of modes alone and never reads the room first.
+// ---------------------------------------------------------------------------
+
+// `change` is { on } or { percent }. On and a brightness sent together, and the
+// values of a drag, gather through the slider's wait and make one write.
+function handleScreenSet(platform, accessory, change) {
+  platform.log.debug('Set Screen for %s → %o', accessory.displayName, change);
+  if (!platform.thermostats) return Promise.reject(notReadyError());
+
+  const key = screenKey(accessory.UUID);
+  let entry = platform._unsentScreens.get(key);
+  if (!entry) {
+    entry = { change: {} };
+    entry.promise = new Promise((resolve, reject) => Object.assign(entry, { resolve, reject }));
+    platform._unsentScreens.set(key, entry);
+  }
+  Object.assign(entry.change, change);
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => sendScreen(platform, accessory, entry), SLIDER_DEBOUNCE_MS);
+  return entry.promise;
+}
+
+// Takes its turn in the room's queue, but counts as a write to the light only:
+// the room's readings and the holds they show are left as they are.
+async function sendScreen(platform, accessory, entry) {
+  const key = screenKey(accessory.UUID);
+  platform._unsentScreens.delete(key);
+  try {
+    await enqueueAccessoryWrite(platform, accessory,
+      () => writeScreen(platform, accessory, entry.change), { mark: key });
+    entry.resolve();
+  } catch (err) {
+    platform.log.error('Set Screen for %s failed: %s', accessory.displayName, err.message);
+    entry.reject(asHapStatusError(err));
+  }
+}
+
+// At its turn. Off wins over a brightness sent with it; On alone returns to the
+// last level above 0.
+async function writeScreen(platform, accessory, { on, percent }) {
+  let level;
+  if (on === false) level = 0;
+  else if (percent !== undefined) level = Math.round(percent / 10);
+  else level = accessory.context.screenLevel || DEFAULT_SCREEN_LEVEL;
+
+  await platform.thermostats.setRoomStandbyBrightness(accessory.context.roomId, level);
+  if (level > 0) accessory.context.screenLevel = level;
+}
+
 // Has the set of rooms changed since the last reconcile? Compares live room
 // UUIDs against the room accessories we hold, ignoring the location-mode
 // switches (they are keyed by location, not room, and are managed separately).
@@ -1296,8 +1410,9 @@ function roomSetChanged(platform, rooms) {
 // mode tap can race a slider drag freely. If the responses arrive out of
 // order the device obeys the older one, the next poll reads that back, and
 // the user's change is silently lost with no error anywhere.
-function enqueueAccessoryWrite(platform, accessory, task, { off = false } = {}) {
-  const settled = markWrite(platform, accessory.UUID);
+// `mark` is the entry among the rooms' writes that it counts against.
+function enqueueAccessoryWrite(platform, accessory, task, { off = false, mark = accessory.UUID } = {}) {
+  const settled = markWrite(platform, mark);
   return new Promise((resolve, reject) => {
     currentStep(platform).changes.push({ key: accessory.UUID, task, off, settled, resolve, reject });
   });
@@ -1409,10 +1524,12 @@ function refreshAfterWrite(platform) {
   platform.readAndPush();
 }
 
-// An unsent temperature counts: it was asked for and may still be sent.
-function hasPendingWrite(platform, accessoryUuid) {
-  const writes = platform._roomWrites.get(accessoryUuid);
-  return Boolean(writes && writes.pending > 0) || platform._unsentTemperatures.has(accessoryUuid);
+// An unsent temperature or screen change counts: it was asked for and may still
+// be sent.
+function hasPendingWrite(platform, key) {
+  const writes = platform._roomWrites.get(key);
+  return Boolean(writes && writes.pending > 0) ||
+    platform._unsentTemperatures.has(key) || platform._unsentScreens.has(key);
 }
 
 // Too old to show: a write to the room is waiting or running, or this reading was
@@ -1798,4 +1915,9 @@ function deriveStatusActive(room) {
 
 function uuidForRoom(roomId) {
   return uuid.generate(`warmup4ie:${roomId}`);
+}
+
+// The entry, among the rooms' writes, that stands for a room's Screen light.
+function screenKey(accessoryUuid) {
+  return `${accessoryUuid} screen`;
 }

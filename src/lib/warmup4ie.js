@@ -103,7 +103,7 @@ const GQL_OWNED_AND_ROOMS = `
             isFaultAir
             isFaultFloor1
             isFaultFloor2
-            parameters { outputStatus lock }
+            parameters { outputStatus lock brightnessStdby }
           }
         }
       }
@@ -148,13 +148,16 @@ const DEFAULT_MAX_TEMP = 300;
 const NO_PROBE_SENTINEL = 900;
 
 // `deviceAdvanced` is the kitchen-sink mutation for per-thermostat config —
-// child lock, brightness, sensor offsets, etc. We currently only use it for
-// child lock (M6 batch 5). Other args are sent as-is when the caller passes
-// them; the gateway accepts partial argument lists.
+// child lock, brightness, sensor offsets, etc. We use it for child lock (M6
+// batch 5) and for the standby screen brightness. The gateway accepts partial
+// argument lists.
 //
 // Unlike the other mutations here, it returns a `Room` rather than a Boolean,
 // so the query has to select a field of it. Without one Warmup answers HTTP 409.
 const GQL_DEVICE_ADVANCED_LOCK = 'mutation DeviceAdvancedLock($lid: Int!, $rid: Int!, $lock: Boolean!) { deviceAdvanced(lid: $lid, rid: $rid, lock: $lock) { id } }';
+// The brightness of the screen while nobody is using it, 0 to 10. Written as
+// `brightnessStandby`, read back as `brightnessStdby`.
+const GQL_DEVICE_ADVANCED_STANDBY = 'mutation DeviceAdvancedStandby($lid: Int!, $rid: Int!, $value: Int!) { deviceAdvanced(lid: $lid, rid: $rid, brightnessStandby: $value) { id } }';
 
 // Token-related errors that should trigger one re-auth + retry. Includes
 // HTTP 401, REST status.code 100/102/103, and any GraphQL error message
@@ -401,6 +404,15 @@ class Warmup4IE {
       lock: Boolean(locked)
     });
   }
+
+  async setRoomStandbyBrightness(roomId, level) {
+    requireRoomId(roomId);
+    return this._authenticatedGraphQL(GQL_DEVICE_ADVANCED_STANDBY, {
+      lid: this._locId,
+      rid: roomId,
+      value: level
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -494,6 +506,9 @@ function normalizeRoom(r) {
     // practice). Cast to boolean for HomeKit; null when the field isn't
     // in the payload (older API responses).
     lock: typeof lockValue === 'number' ? lockValue !== 0 : null,
+    // Standby screen brightness, 0 to 10, or null when not reported. Nothing is
+    // scaled: tenths() is used so that an absent level does not become 0.
+    standbyBrightness: tenths(params.brightnessStdby),
     lastPoll: t.lastPoll,
     // Real "is currently heating" relay signal — non-zero when the relay
     // is closed. Used by `deriveCurrentHeatingState` in preference to the

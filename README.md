@@ -90,6 +90,7 @@ Add a platform entry to your Homebridge `config.json`:
 | `disableFrostSwitch` | no | `false` | Hide the location-wide **Frost Protection** switch. Removes the cached accessory on next launch. |
 | `disableHistory` | no | `false` | Turn off the Eve.app history graphs. **Worth enabling if you don't use Eve** — it skips a history service per room, its timer, and the history files written periodically to the Homebridge storage directory, which is worth having on an SD-card host. See [Memory use](#memory-use) below. No HomeKit characteristic changes either way. |
 | `disableAirSensor` | no | `false` | Hide the standalone **"Air"** temperature-sensor tile. See [Which temperature am I looking at?](#which-temperature-am-i-looking-at) — if your thermostat is in **air** mode the tile duplicates the Thermostat exactly and you can safely turn it off; in **floor** mode it is the only place to see air temperature. Removes any cached air-sensor services on next launch. |
+| `enableScreenBrightness` | no | `false` | Add a dimmable light per thermostat for the brightness of its screen. See [Screen brightness](#screen-brightness). Turning it off again removes the lights on next launch. |
 
 ### Which temperature am I looking at?
 
@@ -173,6 +174,18 @@ What a temperature change does is set by `holdMode`.
 **`timed`.** A temperature change creates a Warmup **override** lasting `duration` minutes. After that the room returns to its schedule. A temperature sent together with **Off** is dropped; one sent with Heat or Auto follows as an override.
 
 Slider drags in the Home app are debounced to 300 ms — the plugin sends one API call after you stop, not one per finger movement. As of v3.9 every HomeKit caller waiting on a slider drag resolves cleanly; earlier 3.x versions could leave a HomeKit caller hanging on the spinner if you nudged the slider mid-debounce.
+
+### Screen brightness
+
+Off unless you set `"enableScreenBrightness": true`. Each thermostat then has a dimmable light, `<room> Screen`, for how bright its screen is while nobody is using it (standby). The brightness while in use is not offered.
+
+- **HomeKit treats it as any other light.** "Turn off all the lights", a room's lights or a scene that switches lights off dims the screens too.
+- Brightness moves in steps of 10 %, which are Warmup's levels 0 to 10.
+- **Off** sends level 0. What a screen does at that level, fully dark or faintly lit, has not been checked on a thermostat.
+- **On** returns to the last level above 0, or 50 % if none is known. A brightness sent together with On is used instead.
+- A level changed on the thermostat shows in Home after a poll.
+- A thermostat that reports no level gets no light.
+- **Some models may accept the command and ignore it**, so check the screen itself. Only one device has been tried.
 
 ### Modes
 HomeKit thermostats expose four modes; this plugin only uses three:

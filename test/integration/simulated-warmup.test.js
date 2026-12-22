@@ -64,6 +64,17 @@ describe('simulated Warmup', () => {
     expect(warmup.room(SECOND)).toMatchObject({ runMode: 'schedule', lock: 0 });
   });
 
+  test('a brightness write changes the screen level and leaves the lock alone', async () => {
+    const client = await connect();
+    await client.setRoomChildLock(FIRST, true);
+
+    await client.setRoomStandbyBrightness(FIRST, 3);
+
+    expect(await readRoom(client, FIRST)).toMatchObject({ lock: true, standbyBrightness: 3 });
+    expect(warmup.sent()).toEqual([`lock ${FIRST}`, `screen 3 ${FIRST}`]);
+    expect(warmup.room(SECOND).brightnessStdby).toBe(7);
+  });
+
   test('the whole-house writes reach every room, and a cancelled Vacation gives back what was there', async () => {
     const client = await connect();
     await client.setRoomOff(SECOND);

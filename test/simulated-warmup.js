@@ -29,6 +29,7 @@ function newRoom(fields) {
     minTemp: 50,
     maxTemp: 300,
     lock: 0,
+    brightnessStdby: 7,     // standby screen brightness, 0 to 10
     hasThermostat: true,
     ...fields
   };
@@ -68,7 +69,10 @@ const WRITES = {
     runMode: 'holiday', targetTemp: temperature, beforeHoliday: state.beforeHoliday || { ...state }
   }),
   cancelHoliday: (state) => (state.beforeHoliday ? { ...state.beforeHoliday, beforeHoliday: undefined } : {}),
-  deviceAdvanced: (state, { lock }) => ({ lock: lock ? 1 : 0 })
+  // One mutation for the lock and the standby brightness: whichever is sent.
+  deviceAdvanced: (state, { lock, value }) => (value === undefined
+    ? { lock: lock ? 1 : 0 }
+    : { brightnessStdby: value })
 };
 
 // A short name for each write, for `sent()`.
@@ -80,7 +84,10 @@ const NAMES = {
   deviceFrost: () => 'frost',
   deviceHoliday: (v) => `holiday ${v.temperature / 10}`,
   cancelHoliday: () => 'cancel holiday',
-  deviceAdvanced: (v) => (v.lock ? 'lock' : 'unlock')
+  deviceAdvanced: (v) => {
+    if (v.value !== undefined) return `screen ${v.value}`;
+    return v.lock ? 'lock' : 'unlock';
+  }
 };
 
 const graphqlError = (message) => ({ data: null, errors: [{ message }] });
@@ -285,7 +292,7 @@ function wireRoom(state) {
     isFaultAir: false,
     isFaultFloor1: false,
     isFaultFloor2: false,
-    parameters: { outputStatus: 0, lock: state.lock }
+    parameters: { outputStatus: 0, lock: state.lock, brightnessStdby: state.brightnessStdby }
   };
   return {
     id: state.id,

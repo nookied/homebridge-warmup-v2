@@ -12,7 +12,8 @@ const CALLS = [
   { method: 'setRoomAuto', call: (client, id) => client.setRoomAuto(id) },
   { method: 'setTargetTemperature', call: (client, id) => client.setTargetTemperature(id, 22) },
   { method: 'setRoomFixed', call: (client, id) => client.setRoomFixed(id, 22) },
-  { method: 'setRoomChildLock', call: (client, id) => client.setRoomChildLock(id, true) }
+  { method: 'setRoomChildLock', call: (client, id) => client.setRoomChildLock(id, true) },
+  { method: 'setRoomStandbyBrightness', call: (client, id) => client.setRoomStandbyBrightness(id, 3) }
 ];
 const NOT_ROOM_IDS = [undefined, null, NaN, 0, -1, 1.5, '100001'];
 

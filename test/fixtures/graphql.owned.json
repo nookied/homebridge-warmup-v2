@@ -33,7 +33,7 @@
                 "isFaultAir": false,
                 "isFaultFloor1": false,
                 "isFaultFloor2": false,
-                "parameters": { "outputStatus": 1, "lock": 0 }
+                "parameters": { "outputStatus": 1, "lock": 0, "brightnessStdby": 4 }
               }]
             },
             {
@@ -63,7 +63,7 @@
                 "isFaultAir": false,
                 "isFaultFloor1": false,
                 "isFaultFloor2": false,
-                "parameters": { "outputStatus": 0, "lock": 1 }
+                "parameters": { "outputStatus": 0, "lock": 1, "brightnessStdby": 0 }
               }]
             },
             {
@@ -93,7 +93,7 @@
                 "isFaultAir": false,
                 "isFaultFloor1": false,
                 "isFaultFloor2": false,
-                "parameters": { "outputStatus": 0, "lock": 0 }
+                "parameters": { "outputStatus": 0, "lock": 0, "brightnessStdby": 10 }
               }]
             }
           ]

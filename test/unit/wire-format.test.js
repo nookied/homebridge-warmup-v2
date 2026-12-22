@@ -207,6 +207,48 @@ describe('GraphQL wire-format builders', () => {
     });
   });
 
+  describe('standby brightness', () => {
+    test('sends exactly the deviceAdvanced document, with the level as it is', async () => {
+      const { client, captured } = stubGraphQLClient(Warmup4IE);
+      await client.setRoomStandbyBrightness(456, 7);
+
+      expect(captured).toEqual([{
+        query: 'mutation DeviceAdvancedStandby($lid: Int!, $rid: Int!, $value: Int!) '
+          + '{ deviceAdvanced(lid: $lid, rid: $rid, brightnessStandby: $value) { id } }',
+        variables: { lid: 12345, rid: 456, value: 7 }
+      }]);
+    });
+
+    // An id that is left out means every room in the location.
+    test.each([undefined, null, NaN])('sends nothing when the room id is %s', async (roomId) => {
+      const { client, captured } = stubGraphQLClient(Warmup4IE);
+      await expect(client.setRoomStandbyBrightness(roomId, 7)).rejects.toThrow(/room id/);
+      expect(captured).toHaveLength(0);
+    });
+
+    // Warmup reads it as `brightnessStdby` and writes it as `brightnessStandby`.
+    test('the room query asks for it under parameters, by its name for reading', async () => {
+      const { client, captured } = stubGraphQLClient(Warmup4IE, { graphqlResponse: { user: { owned: [{ id: 1 }] } } });
+      await client.getStatus();
+      expect(captured[0].query).toContain('parameters { outputStatus lock brightnessStdby }');
+      expect(captured[0].query).not.toContain('brightnessStandby');
+    });
+
+    // Level 0 is a level; an absent one must not become it.
+    test.each([
+      { parameters: { brightnessStdby: 4 }, expected: 4 },
+      { parameters: { brightnessStdby: 0 }, expected: 0 },
+      { parameters: { brightnessStdby: null }, expected: null },
+      { parameters: {}, expected: null },
+      { parameters: null, expected: null }
+    ])('parameters $parameters is normalized to $expected', async ({ parameters, expected }) => {
+      const graphqlResponse = { user: { owned: [{ id: 1, rooms: [{ id: 1, thermostat4ies: [{ parameters }] }] }] } };
+      const { client } = stubGraphQLClient(Warmup4IE, { graphqlResponse });
+      const [room] = await client.getStatus();
+      expect(room.standbyBrightness).toBe(expected);
+    });
+  });
+
   describe('comfort temperature', () => {
     const payload = (fields) => ({ user: { owned: [{ id: 12345, rooms: [{ id: 1, ...fields }] }] } });
 

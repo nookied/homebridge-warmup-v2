@@ -55,11 +55,14 @@ homebridge-warmup4ie-v2/
 │   │   ├── attachAccessoryServices(p, acc, room) Idempotent service setup (Information/Thermostat/TemperatureSensor)
 │   │   ├── bindHandlers(p, acc)                  The .onSet handlers of a tile, for whichever services it has
 │   │   ├── pushRoomState(acc, room)              Updates HAP characteristics from a room snapshot
+│   │   ├── showScreen(p, room, requestedAt)      Puts a reading's standby brightness on the Screen light
 │   │   ├── updateAccessoryState(p, room)         Looks up acc by UUID, refreshes context.room + pushRoomState
 │   │   ├── handleTargetHeatingCoolingSet         .onSet handler — Off/Heat/Auto switching
 │   │   ├── resumeForHeat(p, acc)                 Heat in `timed` mode
 │   │   ├── holdForHeat(p, acc)                   Heat in `permanent` mode, with any temperature sent with it
 │   │   ├── handleTargetTemperatureSet            .onSet handler — debounced (300 ms trailing edge)
+│   │   ├── handleScreenSet(p, acc, change)       .onSet handler of the Screen light, debounced likewise
+│   │   ├── writeScreen(p, acc, change)           The level sent, at its turn: 0, the percentage, or the last one above 0
 │   │   ├── roomNow(p, acc)                       What a write's turn is judged on: a write under 15 s old, else a reading
 │   │   ├── readForDecision(p, notBefore)         The reading decisions are made on, shared by those made together
 │   │   ├── sendMode(p, acc, mode, write)         A mode write, recorded by what came of it
@@ -93,7 +96,8 @@ homebridge-warmup4ie-v2/
 │       │   ├── setTargetTemperature(id, value)        GraphQL deviceOverride(lid, rid, temp×10, minutes)
 │       │   ├── setRoomFixed(roomId, value)            GraphQL deviceFixed(lid, rid, temp×10)
 │       │   ├── setRoomChildLock(roomId, locked)       GraphQL deviceAdvanced(lid, rid, lock)
-│       │   ├── requireRoomId(roomId)                  The five per-room calls above refuse without a positive whole-number id
+│       │   ├── setRoomStandbyBrightness(id, level)    GraphQL deviceAdvanced(lid, rid, brightnessStandby)
+│       │   ├── requireRoomId(roomId)                  The six per-room calls above refuse without a positive whole-number id
 │       │   └── normalizeRoom(r)                       Flattens GraphQL Room+Thermostat4iE into platform shape
 │       │
 │       ├── hold.js                           Pure `permanent`-mode decision (no HAP types)
@@ -129,6 +133,7 @@ homebridge-warmup4ie-v2/
 │   │   ├── room-state.test.js                What a write is judged on, and what Heat holds
 │   │   ├── random.test.js                    Seeded random runs against the simulated Warmup
 │   │   ├── switches.test.js                  The Frost Protection and Vacation switches
+│   │   ├── screen.test.js                    The optional Screen light
 │   │   ├── countdown.test.js                 The time left on an override, as HomeKit is given it
 │   │   ├── poll.test.js                      getStatus refreshes/replaces cache
 │   │   ├── error-recovery.test.js            Failed poll + 401 token-refresh sequence
@@ -176,9 +181,9 @@ homebridge-warmup4ie-v2/
    - Live but not cached → `new api.platformAccessory(name, uuid)`; attach services; `api.registerPlatformAccessories(plugin, alias, [acc])`.
    - Cached but not live → `api.unregisterPlatformAccessories(plugin, alias, [acc])` + drop from Map.
 6. Polling: single `setInterval` at `refresh` seconds. Each tick: `await thermostats.getStatus()` (GraphQL fetch) → `rooms.forEach(updateAccessoryState)` looks up the accessory by UUID and pushes characteristics + refreshes `accessory.context.room`.
-7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setRoomFixed` in `permanent` mode / `setTargetTemperature` in `timed` mode). Writes to one room go one at a time (the changes asked in one synchronous step, which is how HomeKit delivers a request, join the queues together in `joinQueues`), and whatever depends on the room's state is decided when the write's turn comes: `roomNow` goes by the last mode write if Warmup accepted it under 15 s ago (`KEEP_HOLD_AFTER_WRITE_MS`), and otherwise by a reading from `readForDecision`, requested now, or up to `SHARED_READING_MS` (2 s) earlier for another room, and after a write not before `STALE_AFTER_WRITE_MS`. Only a temperature alone in `permanent` mode, Heat without a temperature to hold, and `timed` Heat need one. If it fails or lacks the room, nothing is sent. A write that fails or is answered `false` is recorded as unknown. A switch write (`enqueueSwitchWrite` → `writeSwitch`) takes a turn in every room's queue. Of one step's changes the switches go first, one going off before one going on, and a room's Off asked with a switch going on is skipped once Warmup has accepted the switch. It records the mode it left each room in (`modeAfter`: `anti_frost`, `schedule`, `holiday`, and unknown after Vacation off) and counts as a write to every room and to both switch tiles. Frost Protection off needs a reading too (`mayBeInFrost`; while stopping, the last reading shown stands in for it), a write under 15 s old counting over it. It is sent if a room is in `anti_frost`, if no room has a mode, or if no reading since the start has shown `anti_frost` (`noteReading`) and the plugin's last write to some room, however old, was an accepted Frost Protection on, in case Warmup has another name for it; otherwise nothing is sent. Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules two read-backs, `REFRESH_AFTER_WRITE_MS` (2 s) and `SECOND_REFRESH_AFTER_WRITE_MS` (15 s) later, through the same `readAndPush()` as the poll; a newer write restarts both. A reading of a room requested before its latest write settled, or less than `STALE_AFTER_WRITE_MS` (1.5 s) after, is ignored for that room (timed with `performance.now()`).
+7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setRoomFixed` in `permanent` mode / `setTargetTemperature` in `timed` mode). Writes to one room go one at a time (the changes asked in one synchronous step, which is how HomeKit delivers a request, join the queues together in `joinQueues`), and whatever depends on the room's state is decided when the write's turn comes: `roomNow` goes by the last mode write if Warmup accepted it under 15 s ago (`KEEP_HOLD_AFTER_WRITE_MS`), and otherwise by a reading from `readForDecision`, requested now, or up to `SHARED_READING_MS` (2 s) earlier for another room, and after a write not before `STALE_AFTER_WRITE_MS`. Only a temperature alone in `permanent` mode, Heat without a temperature to hold, and `timed` Heat need one. If it fails or lacks the room, nothing is sent. A write that fails or is answered `false` is recorded as unknown. A switch write (`enqueueSwitchWrite` → `writeSwitch`) takes a turn in every room's queue. Of one step's changes the switches go first, one going off before one going on, and a room's Off asked with a switch going on is skipped once Warmup has accepted the switch. It records the mode it left each room in (`modeAfter`: `anti_frost`, `schedule`, `holiday`, and unknown after Vacation off) and counts as a write to every room and to both switch tiles. Frost Protection off needs a reading too (`mayBeInFrost`; while stopping, the last reading shown stands in for it), a write under 15 s old counting over it. It is sent if a room is in `anti_frost`, if no room has a mode, or if no reading since the start has shown `anti_frost` (`noteReading`) and the plugin's last write to some room, however old, was an accepted Frost Protection on, in case Warmup has another name for it; otherwise nothing is sent. A Screen light change (`handleScreenSet`) gathers for the same 300 ms in `this._unsentScreens`, so On and a brightness are one write, then takes its turn in the room's queue. It is no mode: it reads nothing first, leaves `_lastModes` alone, and counts as a write under its own key (`screenKey`), so it neither holds back the room's readings nor delays remembering a hold they show. At shutdown one still in its wait is dropped and one already queued is sent. Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules two read-backs, `REFRESH_AFTER_WRITE_MS` (2 s) and `SECOND_REFRESH_AFTER_WRITE_MS` (15 s) later, through the same `readAndPush()` as the poll; a newer write restarts both. A reading of a room requested before its latest write settled, or less than `STALE_AFTER_WRITE_MS` (1.5 s) after, is ignored for that room (timed with `performance.now()`).
 8. Token expiry (HTTP 401, REST code 100/102/103, GraphQL "token"/"auth"/"unauthorized"/"forbidden" message) triggers one re-auth + retry per request via `_authenticatedGraphQL`.
-9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears a waiting start, the poll interval and any unsent temperatures with their timers (avoids zombie callbacks firing after Homebridge has stopped). The write queues stay: what is in them is still sent, in order, and nothing is read for it.
+9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears a waiting start, the poll interval, any unsent temperatures with their timers and any screen change still in its wait (avoids zombie callbacks firing after Homebridge has stopped). The write queues stay: what is in them is still sent, in order, and nothing is read for it.
 
 ## API client cheat sheet
 
@@ -192,8 +197,9 @@ Two endpoints. REST is used **only** for login; GraphQL handles everything else.
 | Off | GraphQL `mutation deviceOff` | `lid`, `rid` | Per-room hard off (the v3 unlock) |
 | Override target temp | GraphQL `mutation deviceOverride` | `lid`, `rid`, `temperature: Int!` (×10), `minutes: Int!` (0–1440) | `timed` mode. No HH:MM `until` parsing, no UTC-vs-local concerns |
 | Permanent hold | GraphQL `mutation deviceFixed` | `lid: Int!`, `rid: Int!`, `temperature: Int!` (×10) | `permanent` mode. `rid` is declared required: without it Warmup would hold the whole location |
+| Standby screen brightness | GraphQL `mutation deviceAdvanced { id }` | `lid: Int!`, `rid: Int!`, `brightnessStandby: Int!` (0–10) | Only with `enableScreenBrightness`. Read back as `parameters.brightnessStdby`, which the room query always asks for |
 
-Every per-room method (`setRoomAuto`, `setRoomOff`, `setTargetTemperature`, `setRoomFixed`, `setRoomChildLock`) refuses to send unless the room id is a positive whole number, through one check, `requireRoomId`. The documents for schedule, Off and override declare `$rid: Int`, which the schema lets a request leave out, meaning the whole location. The whole-location methods take no room id.
+Every per-room method (`setRoomAuto`, `setRoomOff`, `setTargetTemperature`, `setRoomFixed`, `setRoomChildLock`, `setRoomStandbyBrightness`) refuses to send unless the room id is a positive whole number, through one check, `requireRoomId`. The documents for schedule, Off and override declare `$rid: Int`, which the schema lets a request leave out, meaning the whole location. The whole-location methods take no room id.
 
 Temperatures from the GraphQL API are integers in tenths of °C on `Room` (`195` = 19.5 °C); on `Thermostat4iE.airTemp/floor1Temp/floor2Temp` they are **strings** in tenths (`"195"`). `normalizeRoom` runs all of them through `tenths()`, which yields a **Number of tenths, or `null` when the field is absent**; `index.js` converts with `toCelsius()` (which maps `null` → `NaN`) and skips the HomeKit write when the result isn't finite, then multiplies by 10 on the way out.
 
@@ -260,7 +266,8 @@ in energy features.
 - `Parameters.rssi` = `""` — empty, useless for signal reporting.
 - `Parameters.brightness` = `4`, except `10` on one device; `offsetAir` and
   `offsetFloor1` = `"0"`. So the display-brightness and sensor-offset work
-  parked as Known issue #2 **is** reachable, with real varying values.
+  parked as Known issue #2 **is** reachable, with real varying values. Standby
+  brightness is now offered (the Screen light).
 - `Room.floorType` = `tile_stone`, `roomType` = `bedroom` / `bathroom` /
   `living_room`. Room metadata with no obvious HomeKit home.
 - `Thermostat4iE.systemType` varies within one account: `electric_relay` on
@@ -328,6 +335,13 @@ an accepted Frost Protection on that is still the last write to a room counts
 too. That is not saved, so it is lost at a restart, and does nothing for frost
 turned on in the app.
 
+**Screen light** (decisions 21, 23 and 25): standby brightness as a dimmable light,
+`enableScreenBrightness`, off by default. Not yet seen on hardware: that the light
+moves the screen, what level 0 does (which decides the README text, or whether it
+ships), and that a level set on the thermostat shows in Home. Owed before release:
+a live test of `brightnessStdby` in the room query, as an account that refused the
+field would lose every poll.
+
 **Not planned:** restoring holds after Frost Protection or Vacation (decision 30). **Not built:** "until next
 heating period".
 
@@ -355,6 +369,7 @@ result is finite** — an absent reading is skipped, not published as 0 °C.
 | `Thermostat.RemainingDuration` | `readCountdown(context.countdown, room, now)` | Seconds left on an override, 0 in any other `runMode`: the minutes in `overrideDur` less the time since they were first reported, from 0 to those minutes, as `overrideDur` was not seen to count down. The first count starts at the first reading that shows the override, or the moment Warmup accepts one the plugin sent (`timed`). A new count starts when `overrideDur` or `overrideTemp` differs from the last reading, up or down (one missing from a reading counts as unchanged), or after a reading with no override. It is kept in `accessory.context.countdown` with the time of day, so a restart does not begin it again. Updated at each reading. Range widened to `MAX_DURATION_MINUTES × 60` (24 h) because HAP's default caps at 1 h. (v3.4, counting since 4.0) |
 | `Thermostat.<Eve TotalConsumption>` | `deriveTotalConsumption(room)` | Custom Eve characteristic, UUID `E863F10C-…`, from `room.total` (cumulative kWh). Returns `null` when unknown and the write is **skipped** — writing 0 would collapse Eve's cumulative graph. (v3.5) |
 | `TemperatureSensor.CurrentTemperature` | `toCelsius(secondaryReading(room))` | The reading the Thermostat is *not* showing: `room.secondaryTemp` when a second probe exists, else `room.airTemp`. Service named `<name> <secondaryReadingLabel(room)>` — "Floor" or "Air", from the device's own `secondaryLabel`. `minValue: -100, maxValue: 100`. Hidden by `disableAirSensor`. Skipped when absent. The service is **recreated** if the reading changes meaning, so a tile named "Air" can never report floor temperature. (v3.13) |
+| `Lightbulb.On` / `.Brightness` — *`<room> Screen`* | `room.standbyBrightness` (0–10, from `parameters.brightnessStdby`) | Only with `enableScreenBrightness`. Subtype `screen`, not linked to the Thermostat. Brightness in steps of 10 (level × 10); On is level above 0. Off sends 0; On alone sends `context.screenLevel`, the last level above 0 read or accepted, or 5. An off light goes on showing that level. A room that reports no level gets no light (one already there stays); a level outside 0 to 10 is not shown. |
 | `LockMechanism.LockCurrentState` / `.LockTargetState` | `room.lock` | From `parameters.lock` (Int 0/1 on the wire, Boolean in our shape). Optimistic update on tap; the next poll reconciles. Hidden by `disableChildLock`. (v3.7) |
 | `Switch.On` — *Vacation Mode* | any room `runMode === 'holiday'` | Synthetic per-location accessory. Hidden by `disableVacationSwitch`. (v3.6) |
 | `Switch.On` — *Frost Protection* | any room `runMode === 'anti_frost'` | Synthetic per-location accessory. Hidden by `disableFrostSwitch`. (v3.6) |
@@ -392,6 +407,7 @@ Manual temperature changes go through `setRoomFixed` → GraphQL `deviceFixed` i
     "disableVacationSwitch": false,     // optional; hide location-wide Vacation Mode switch
     "disableFrostSwitch": false,        // optional; hide location-wide Frost Protection switch
     "disableAirSensor": false,          // optional; hide standalone air-temp sensor tile (air reading still on Thermostat.CurrentTemperature)
+    "enableScreenBrightness": false,    // optional; off by default: a dimmable light per thermostat for its standby screen brightness
     "disableHistory": false             // optional; skip Eve history — a service, timer and periodic persist writes per room. The ~65 MB it used to save went into the baseline in 3.13.1 when fakegato was vendored; the remaining saving is small and unmeasured
   }]
 }
@@ -499,7 +515,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 
 ### Open
 1. **Per-thermostat `Model` is generic.** Set to `"Wi-Fi Thermostat"`. **Investigated 2026-08-28 and still unresolved:** `Thermostat4iE.type` *is* available and returns `"rsw"` — a model code, not a marketing name, and identical across six devices spanning two firmware versions. `deviceSN` is also available but is a serial, not a model. So there is no field that maps cleanly to "4iE" / "6iE" / "Element". Substituting `"rsw"` would be less informative than the current honest generic string. **Won't fix until Warmup exposes a real model name** — this is closer to "by design" than "to do".
-2. **Screen brightness in HomeKit is agreed for 4.0** (decisions [21 and 23](.agents/decisions.md): an optional dimmable light, off by default). Earlier note: **Partial `deviceAdvanced` integration only** — child lock is surfaced; display brightness and sensor offsets remain deferred. **Confirmed reachable 2026-08-28:** `Parameters.brightness` returns real, varying values (`4` on five devices, `10` on one), and `offsetAir` / `offsetFloor1` return `"0"`. So the data is there and the mutation exists. The open question is not feasibility but whether either belongs in HomeKit at all — there is no natural characteristic for "display brightness of a thermostat", and a Lightbulb service would be a lie. Deferred on design grounds, not technical ones.
+2. **Partial `deviceAdvanced` integration only** — child lock and, from 4.0, standby screen brightness (optional, [decisions 21, 23 and 25](.agents/decisions.md)) are surfaced. Active brightness is not offered, night brightness is not exposed by the live API, and sensor offsets (`offsetAir` / `offsetFloor1`, returned as `"0"`) have no natural HomeKit characteristic.
 3. **Eve energy may be inert.** `energy`, `cost` and `total` all returned zero across a real six-room account (2026-08-28), and `total` is meant to be cumulative-since-install. The Eve `TotalConsumption` characteristic shipped in v3.5 therefore publishes nothing but `0` there. Cause unknown — possibly tariff configuration is a prerequisite (`Parameters` carries `tariff1`, `tariff2`, `currency`), possibly these devices never report it. **Check against a second account before investing further in energy features.**
 4. **`room.cost` not surfaced.** Available in `normalizeRoom`, no HomeKit/Eve home for it (Eve has no standard cost characteristic). Could add as a custom characteristic if a user asks.
 
@@ -576,6 +592,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/integration/random.test.js` | 1000 random runs from fixed seeds; a run that breaks a rule is printed with its steps. `RANDOM_SEED=n` runs one alone |
 | `test/integration/switches.test.js` | The two switches: their order among room changes, what they leave the plugin believing, when Frost Protection off is sent, and the tiles around them |
 | `test/integration/countdown.test.js` | The countdown with the real client: overrides started in the app and in `timed` mode, refused writes, rooms not on an override, and a restart half way |
+| `test/integration/screen.test.js` | The optional Screen light: which tiles have one, what is sent, what a reading shows, and that the thermostat is unaffected |
 | `tools/probe-fields.js` | Maintainer-only. Probes candidate GraphQL fields against a real account, one field group per query so a gateway rejection isolates itself. Produced the 2026-08-28 field survey. Excluded from the npm tarball. |
 | `docs/research/permanent-hold.md` | Research behind the 4.0 permanent hold and display settings. Excluded from the npm tarball. |
 | `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness, the lock query and an override running out on one room, then restores it. Excluded from the npm tarball. |

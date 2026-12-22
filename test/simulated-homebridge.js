@@ -11,7 +11,8 @@ function characteristic() {
   let handler = null;
   const self = {
     value: undefined,
-    setProps: () => self,
+    props: {},
+    setProps: (props) => { Object.assign(self.props, props); return self; },
     onSet: (fn) => { handler = fn; return self; },
     updateValue: (value) => { self.value = value; return self; },
     // A write from HomeKit. The handler is called at once, so that two writes
@@ -55,8 +56,9 @@ class Accessory {
 
   getService(type) { return this._services.get(type); }
 
-  addService(type, name) {
+  addService(type, name, subtype) {
     const added = service(name);
+    added.subtype = subtype;
     this._services.set(type, added);
     return added;
   }
@@ -73,7 +75,8 @@ const Service = {
   Thermostat: 'Thermostat',
   TemperatureSensor: 'TemperatureSensor',
   Switch: 'Switch',
-  LockMechanism: 'LockMechanism'
+  LockMechanism: 'LockMechanism',
+  Lightbulb: 'Lightbulb'
 };
 
 const Characteristic = {
@@ -88,6 +91,7 @@ const Characteristic = {
   StatusActive: 'StatusActive',
   RemainingDuration: 'RemainingDuration',
   On: 'On',
+  Brightness: 'Brightness',
   LockCurrentState: { UNSECURED: 0, SECURED: 1 },
   LockTargetState: { UNSECURED: 0, SECURED: 1 },
   StatusFault: { NO_FAULT: 0, GENERAL_FAULT: 1 }
@@ -147,14 +151,16 @@ function loadPlugin({ fresh = true } = {}) {
   return api;
 }
 
-// The plugin started, with what a test does to it. Install the simulated Warmup
-// and Jest's fake timers first. A write is made at once, so writes made in one
+// The plugin started, with what a test does to it. `cached` holds the tiles
+// Homebridge restores first. Install the simulated Warmup and Jest's fake
+// timers before calling this. A write is made at once, so writes made in one
 // step arrive as those of one HomeKit request do, and its promise is what the
 // caller was told: 'success' or the HAP status.
-async function runPlugin(config = {}, options) {
+async function runPlugin(config = {}, { cached = [], ...options } = {}) {
   const api = loadPlugin(options);
   const log = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
   const platform = new api.Platform(log, { username: 'u', password: 'p', disableHistory: true, ...config }, api);
+  cached.forEach((accessory) => platform.configureAccessory(accessory));
   api.emit('didFinishLaunching');
   await jest.advanceTimersByTimeAsync(0);
 
