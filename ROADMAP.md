@@ -50,7 +50,7 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 | Frost and Vacation notes, release text, check on a real host | After the build |
 | A beta, then 4.0 | A beta is agreed; the release workflow can publish one, not yet tried |
 
-**Later, not in 4.0:** restoring holds after Frost Protection; holding "until the next heating period".
+**Later, not in 4.0:** screen brightness as an optional dimmable light, off by default; restoring holds after Frost Protection; holding "until the next heating period".
 
 **Open:** what an Off room's tile shows instead of 5 °C, and what Apple Home and Siri actually send for scenes.
 
@@ -256,7 +256,7 @@ A grab bag of features ranging from purely additive (no GraphQL changes) to "nee
 | **`FirmwareRevision` from `appFw`** | ✅ shipped v3.5.0 | ~30 min | Real device firmware on the (i) info card (validated against HAP's SemVer-ish regex; falls back to plugin version on anything weird). |
 | **Child lock toggle** | ✅ shipped v3.7.0 | ~1 h | `Service.LockMechanism` per Thermostat → `deviceAdvanced(lid, rid, lock: Boolean!)`. Disables the physical touch screen. |
 | **Sensor offsets via Eve admin tab** | 🚫 won't fix | ~2 h | Niche admin task. The path through Eve's admin tab + custom Eve characteristics adds dependencies for marginal user value. Use the Warmup app. |
-| **Display brightness control** | 🚫 won't fix | ~1 h | HomeKit's only "0-100 dim" service is `Lightbulb` — would render the thermostat as a lightbulb tile in Apple Home. Semantically wrong; bad UX outweighs marginal value. |
+| **Display brightness control** | agreed for after 4.0 | — | An optional dimmable light per thermostat, off by default ([decision 21](.agents/decisions.md)). Apple Home shows it as a light, so "turn off all the lights" dims it too. |
 | **Schedule introspection (read-only)** | 🚫 won't fix | ~1 h | HomeKit has no thermostat-schedule UI. Data would only sit in `accessory.context` for power users via Eve/HA. Warmup app's schedule editor beats anything we could surface here. |
 
 ---
