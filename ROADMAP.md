@@ -37,7 +37,7 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 - Heat holds the temperature you last chose or, without one, the room's Warmup comfort temperature.
 - Auto follows the schedule.
 - A temperature sent on its own to a room that is Off, or under Frost Protection or Vacation, leaves the room as it is and is used at the next Heat.
-- Turning Frost Protection off returns rooms to their schedule. Restoring holds is planned for 4.0 and not built.
+- Turning Frost Protection off returns rooms to their schedule. Restoring holds is not planned ([decision 30](.agents/decisions.md)).
 
 **Also written and unreleased**, shipping with 4.0: Warmup is read back about two and fifteen seconds after a change; Off wins over a temperature sent with it.
 
@@ -50,7 +50,7 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 | Frost and Vacation notes, release text, check on a real host | After the build |
 | A beta, then 4.0 | A beta is agreed; the release workflow can publish one, not yet tried |
 
-**One release** ([decision 23](.agents/decisions.md)). 4.0 also holds: fixes for a failed start and for Frost Protection switched off when it is not on; holds that survive Frost Protection and Vacation; a setting for the Vacation temperature; and screen brightness as an optional dimmable light, off by default.
+**One release** ([decision 23](.agents/decisions.md)). 4.0 also holds: fixes for a failed start and for Frost Protection switched off when it is not on and screen brightness as an optional dimmable light, off by default.
 
 **Not scheduled:** holding "until the next heating period".
 

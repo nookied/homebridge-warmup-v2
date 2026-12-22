@@ -318,7 +318,7 @@ goes by what the room is doing now.
 turn with the changes to rooms (see "How it runs", point 7). Frost Protection off
 ends every hold, so it is sent only when some room may be in frost.
 
-**Not built:** restoring holds after Frost Protection or Vacation; "until next
+**Not planned:** restoring holds after Frost Protection or Vacation (decision 30). **Not built:** "until next
 heating period".
 
 **Gate, passed on 2026-12-22** ([results](.agents/handoffs/permanent-hold.md#write-test-2026-12-22),
