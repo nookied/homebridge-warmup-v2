@@ -66,7 +66,9 @@ From the introspected schema. "Accepted by the schema" is not "works" (working r
 | Contrast | No such field |
 
 - The mutation says `brightnessStandby`; the readable field is `brightnessStdby`.
-- An accepted write may do nothing: the Element accepts child lock and ignores it.
+- An accepted write may do nothing. The README says the Element accepts child
+  lock and ignores it, but the plugin's lock command is refused as shipped
+  (write test, 2026-12-22), so that claim is unverified.
 - HomeKit has no thermostat-brightness characteristic. The only route is a
   dimmable light, which "turn off all the lights" would also affect. If built, it
   should be opt-in. ROADMAP currently lists this as won't-fix.

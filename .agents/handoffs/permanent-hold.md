@@ -8,6 +8,10 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's sorting of the re-read of row B](#leads-sorting-of-the-re-read-of-row-b), and [the correction's brief](#leads-brief-of-row-bs-correction): one record of unsent temperatures
 - [Lead's sorting of queue row 16](#leads-sorting-of-queue-row-16): changes still sent when Homebridge stops, with the owner's choice and [a brief](#leads-brief-of-queue-row-16)
 - [Lead's brief of queue row 13](#leads-brief-of-queue-row-13): a beta channel in the release workflow
+- [Lead's brief of row A2](#leads-brief-of-row-a2): readings taken just after a write
+- [Lead's brief of row C](#leads-brief-of-row-c): the permanent hold
+- [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
+- [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
 - [The CTO's read](#the-ctos-read) and [the overseer's check](#overseers-check-of-the-ctos-read), with the owner's answers
 
 ---
@@ -20,15 +24,17 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 |---|---|---|---|---|
 | A | Refresh the tile after a write, and never show a reading older than that write | Not small | — | Below |
 | B | Off wins over a temperature sent with it | Hard to undo (list items 3, 4) | A | Below |
-| C | `holdMode`, the `deviceFixed` call, and the new meaning of temperature, Heat and Auto | Hard to undo (3, 4); hard (c: client, handlers and config change together) | B, and the write test of the hardware probe | After those |
+| A2 | A reading taken just after a write is not shown, and a second read-back follows. Found by the [write test](#write-test-2026-12-22) | Not small | — | [Below](#leads-brief-of-row-a2) |
+| C | `holdMode`, the `deviceFixed` call, and the new meaning of temperature, Heat and Auto | Hard to undo (3, 4); hard (c: client, handlers and config change together) | A2, and the answer about the wall display | [Below](#leads-brief-of-row-c) |
+| C2 | The countdown counts down (queue row 19) | Not small | C | [Below](#leads-brief-of-queue-row-19) |
 | D | Frost Protection and Vacation: a switch tap triggers row A's refresh, and the README says that holds end with Frost Protection | Not small | C, whose record of the last mode sent it has to reset | After C |
-| E | Child-lock query: add the sub-selection the schema asks for | Hard to undo (4) | The hardware probe. Drop the row if the shipped query is accepted | After that |
+| E | Child lock: every command is refused today, because the query lacks its sub-selection (queue row 18) | Hard to undo (4) | The owner's choice of release | [Below](#leads-brief-of-queue-row-18) |
 | F | Release text: CHANGELOG entry, QA checklist, roadmap | Small | D | The overseer's |
 | G | QA checklist on a real Homebridge host, then the lead's security read of the whole push, then a beta before the final release ([decision 9](../decisions.md)) | Gate | F, and the release workflow change (queue row 13) | — |
 
 Status and order are in [the queue](../queue.md).
 
-One writer at a time: A to D all change `src/index.js`, so they run in that order. E can go anywhere after the probe.
+One writer at a time: A, B, A2, C, C2 and D all change `src/index.js`, so they run in that order. E touches only the client and texts and can go at any point.
 
 A and B change nothing about how long a temperature lasts. They fix faults that 3.13.2 has today and do not depend on the hardware result. They ship with 4.0, not as a 3.x patch ([decision 4](../decisions.md)).
 
@@ -84,6 +90,8 @@ Today Heat resumes the schedule, so the tile returns to Auto.
 
 **Why not 3a:** the [read-only probe](#read-only-probe-2026-12-22) showed that `fixedTemp` is not a stored choice. It repeats the current target: 0 in the four Off rooms, and 19 °C in the room on its schedule, which is that room's setback. Heat would have held the setback, which decision 1 rules out.
 
+**Corrected by the write test:** `fixedTemp` does keep the last hold. It still read the held 19 °C after the schedule took over at 16 °C, and after the room was Off again. The 19 °C in the room on its schedule may therefore be an old hold; nothing tells it apart from the setback. This does not reopen [decision 10](../decisions.md): the plugin keeps the last choice itself, and `fixedTemp` would only help in a room that was held before 4.0 was installed.
+
 **If `comfortTemp` is missing or outside the room's range,** Heat resumes the schedule and logs why. All six rooms reported 20 °C, so this should be rare. Whether it can be empty is not known.
 
 ### 4. Auto and a temperature arrive together. Which one counts?
@@ -134,11 +142,11 @@ One decision, made in one place from three inputs: the mode asked for, the tempe
 
 **An override counts only while `runMode` is `override`.** `overrideTemp` keeps its value afterwards: the probe found old ones in three Off rooms, one of them 5 °C.
 
-**`fixedTemp` is not in the list,** for the reason given under question 3.
+**`fixedTemp` is not in the list;** question 3 says why.
 
 ### The kept temperature
 
-As far as the probe shows, Warmup does not keep the last choice, so the plugin has to. It is one value per room. The newest of these replaces it:
+Warmup keeps the last hold in `fixedTemp`, but not a temperature that is only remembered for an Off room (decision 6), so the plugin has to keep one itself. It is one value per room. The newest of these replaces it:
 
 - a temperature from HomeKit that was sent as a hold;
 - a temperature that arrived alone in a room that is Off, or under Frost Protection or Vacation;
@@ -154,13 +162,13 @@ It survives Auto, because decision 1 says Heat holds the last temperature chosen
 
 **Where it lives:** `accessory.context`, which Homebridge writes to disk itself at a clean shutdown (checked in Homebridge 2.6.0). It needs no save of its own. After a crash the saved value may be an older one, which Heat would then hold, or missing, in which case Heat falls through to the comfort temperature. This goes further than the CTO's "in memory only", which was written before the probe results: with memory alone, every restart would silently replace the last choice with 20 °C.
 
-Each row of the table is at most one write. Points the brief will settle:
+Each row of the table is at most one write. Points the [brief](#leads-brief-of-row-c) settles:
 
 - **Room state.** The last poll can be up to `refresh` seconds old, so the function must use the last mode the plugin successfully sent when that is newer. This needs its own test (F8): in 3.13.2, Heat tapped soon after a temperature change still sees the old schedule, resumes it, and cancels the change.
 - **Room id.** A missing room id turns a room's write into one for the whole house, because the id is optional in the schema and an undefined value is dropped from the request (F4). The new `deviceFixed` document declares `$rid: Int!`. The three existing documents stay as they are in this row.
-- **Requests that send nothing.** A temperature that is only remembered causes no write, so row A's refresh never runs and the tile keeps the number until the next poll. Such a request has to ask for the refresh itself.
+- **Requests that send nothing.** A temperature that is only remembered causes no write, but the tile must still be corrected. It is decided at its turn in the room's queue, which triggers the refresh by itself.
 - **`comfortTemp` is a new field in the room query.** That is a wire change: `Room.comfortTemp`, through `tenths()`, with `graphql.owned.json` and the unpaired fixture updated in the same change, and a live test before release. The probe's query with this field was accepted for all six rooms. If an account ever rejected it, every poll would fail, not only Heat.
-- **Countdown.** `RemainingDuration` comes straight from `overrideDur`. It must read 0 for a held room, whatever Warmup reports there.
+- **Countdown.** A held room read 0 override minutes in the write test, so row C adds only a test. That the number does not count down is row C2.
 - **Same change:** `config.schema.json`, README and CLAUDE.md, because the setting and its description ship together.
 
 **An upgrading install:**
@@ -178,19 +186,23 @@ Each row of the table is at most one write. Points the brief will settle:
 - A scene with Auto and a temperature, to see whether they arrive together.
 - A hold, a clean Homebridge restart, Off, then Heat: the hold's temperature returns.
 - The live API tests, which cover the new field.
+- **A hold set above the room's temperature:** the thermostat heats, and the hold is still there after more than `duration` minutes. The write test held 19 °C in a room at 21 °C, so no hold has been seen heating yet.
+- What the wall thermostat shows during that hold.
 
-## What the hardware probe decides
+## What the hardware probe decided
 
-| Probe line | Decides |
-|---|---|
-| Permanent hold: WORKS | Row C goes ahead on `deviceFixed` |
-| Permanent hold: REJECTED or NOT APPLIED | Row C stops. The known alternative is the older REST call Home Assistant uses, which needs its own design read |
-| `overrideMinutes` in the "after" line | Whether row C must zero the countdown itself |
-| An override running out (once the probe tests it) | What `runMode` and `overrideTemp` read during and after one, which steps 2 and 3 of row C's order rest on |
-| Seconds until the change was read back (once the probe prints them) | Whether row A's 2 s is long enough |
-| Lock query as shipped: REJECTED | Row E is a live fault, not tidying |
+From the [write test](#write-test-2026-12-22), one room, one run.
 
-**Already answered** by the [read-only run](#read-only-probe-2026-12-22): question 3, and the source of the 5 °C, which is the plugin's own minimum on an Off room and not the setback. The write test waits for the probe changes in queue row 6.
+| Question | Answer | What follows |
+|---|---|---|
+| Does `deviceFixed` stick? | Yes, in Warmup. The wall thermostat was reported not to show it | Row C goes ahead on `deviceFixed`. Its start waits for the answer about the display |
+| Does a hold report override minutes? | No, 0 | Nothing to zero in row C |
+| What do `runMode` and `overrideTemp` read during and after an override? | `override` and its temperature, then `schedule` and 0 | The order of the chosen temperature stands |
+| Is row A's 2 s long enough? | For the mode, yes: a request sent 1.4 to 1.5 s after the write showed it, one sent at once did not. For the target temperature, no: after a release it took about 10 s more | Row A2 |
+| Is the lock query accepted as shipped? | No | Row E is a live fault |
+| Does `overrideDur` count down? | It still read 2 at 1:49 of a 2-minute override | Row C2 |
+
+Brightness, active and standby, works and reaches the screen. It is not in this package.
 
 ## Frost and vacation check
 
@@ -598,6 +610,298 @@ Nothing changes for anyone on a stable version.
 ## Read by
 
 A fresh Claude session that did not build it, not Fable ([decision 13](../decisions.md)). It is on the hard-to-undo list (items 1 and 6), so the lead's security read follows, or that fresh session's if Opus builds. The owner accepts it.
+
+---
+
+---
+
+# Lead's brief of row A2
+
+**Readings just after a write.** Warmup goes on reporting the old state for about a second after it accepts a change, and an old target temperature for about ten. The tile must not show the first, and must correct the second soon.
+
+## Why
+
+Row A ignores a reading requested before a write settled. The [write test](#write-test-2026-12-22) shows that this is not enough:
+
+1. A reading requested right after a hold or an override was accepted still showed the old state; one requested 1.4 to 1.5 s after it did not. Run offline at `e603a5d` with that delay: a room on its schedule, Off accepted, a poll 0.2 s later. The tile goes back to Auto until the refresh at 2 s.
+2. After a release, the mode was right within 0.4 s but the target took about 10 s more. The refresh at 2 s therefore shows Auto with the held temperature, and nothing corrects it before the next poll, which can be ten minutes away. In 4.0 this follows every Auto.
+
+Row C also decides from these readings, so this row comes first.
+
+## Files
+
+`src/index.js`, `test/integration/platform-state.test.js`, the unreleased CHANGELOG entry of row A, and the README and CLAUDE.md lines that say "about 2 seconds". Nothing under `src/lib/`.
+
+## Held to
+
+1. **A reading of a room is stale if it was requested less than 1.5 s after the room's latest write settled,** successful or not. A named constant, shorter than `REFRESH_AFTER_WRITE_MS` so that the refresh itself always counts.
+2. **A second read-back 15 s after the last write,** a named constant too. A new write restarts both waits. It uses the same path, the same coalescing and the same rules as the first.
+3. **Use a clock that cannot jump,** `performance.now()`, not `Date.now()`. It can replace the sequence counter; do not keep two orderings.
+4. **`shutdown()` cancels both.**
+5. Everything else of [row A](#leads-brief-of-row-a) holds, "one read per burst" now for each of the two.
+
+## Guards already in the code
+
+Tried in a scratch copy: with points 1 to 4 in place, 317 of the 318 tests pass unchanged.
+
+The one that fails is "a temperature that arrives just after Off is dropped and leaves nothing waiting". It uses a poll 300 ms after Off to prove that nothing is waiting, and that reading is now stale. **You may change how this test proves it, not what it claims:** for example count the timers, as "a temperature saved by …" does.
+
+## Tests
+
+Shown failing first:
+
+1. The case above: a poll requested 0.2 s after Off was accepted, answering with the old state, changes neither the tile nor `context.room`.
+2. After Auto on a held room, a first read-back with the old target and a second with the new one: the tile ends on the new one with no interval tick.
+
+Then: a write between the two read-backs restarts both; no read after `shutdown()`; another room in a stale reading still updates.
+
+## Upgrade
+
+No setting. One more request to Warmup and one more Eve history point after a change.
+
+## Stop and report
+
+If any other existing test has to change.
+
+## Evidence owed
+
+The two tests failing before and passing after, and the gate. **At row G:** a held room set to Auto shows the schedule's temperature within about 20 s.
+
+Both delays come from one run on one room. If row G shows longer ones, only the constants change.
+
+---
+
+# Lead's brief of row C
+
+**The permanent hold.** With `holdMode: "permanent"`, the default, a temperature set in HomeKit stays until someone chooses Auto, Off or another temperature. With `"timed"`, a change lasts `duration` minutes, as in 3.x.
+
+Rests on decisions 1, 6, 7, 8, 10, 11 and 15. The table and the order of the chosen temperature are in [Row C, planned](#row-c-planned); they are part of this brief and are not repeated here.
+
+## Before the build starts
+
+- **Row A2 is in.**
+- **The wall display.** The write test reported that the thermostat did not show the held 19 °C. Brightness changes from the same run did reach that screen, so it was receiving. The room was at 21 °C, and a display that shows the room's temperature would look just like that. If it showed anything that contradicts a hold, such as Off or the schedule, this row waits for another hardware test.
+- **Two readings of mine to confirm,** because both go a step beyond what was decided:
+  1. *Heat together with the room's minimum temperature, in a room that is Off, counts as Heat alone.* An Off room's tile shows 5° only because the plugin raises Warmup's 0 to the minimum. A scene recorded then sends the 5° back, and the probe found one room whose last override was 5 °C. In 3.x that costs `duration` minutes; as a permanent hold it would leave the room at 5 °C until someone notices.
+  2. *Heat judged from an old reading is fixed in `timed` too.* Today, Heat within seconds after Off in a room that had an override sends nothing and reports success, and Heat soon after a temperature change cancels that change. Both were run offline at `e603a5d`. The rule stays as it is in 3.x; only its input becomes current. If `timed` should keep the fault, one condition does it.
+
+## Files
+
+- `src/lib/warmup4ie.js`: the new write, and `comfortTemp` in the room query and in `normalizeRoom`
+- a new pure module beside `src/lib/state.js` for the decision
+- `src/index.js`
+- `config.schema.json`, `README.md`, `CLAUDE.md`, `CHANGELOG.md`
+- `test/`, with `graphql.owned.json` and the unpaired fixture
+
+## Held to
+
+**The write**
+
+1. The document the probe sent, with an operation name as the others have: `mutation DeviceFixed($lid: Int!, $rid: Int!, $temperature: Int!) { deviceFixed(lid: $lid, rid: $rid, temperature: $temperature) }`. Without a room id Warmup would hold the whole house, so the method also refuses to send without one.
+2. The documents already there stay as they are. The room query gains `comfortTemp` on `Room` and nothing else.
+
+**When a decision is made**
+
+3. **At the write's turn in the room's queue,** not when HomeKit calls. Off may be accepted or refused in between, and the answer depends on it.
+4. **What the room is doing** is the mode of the last write the plugin had accepted for it, until a reading that is not stale replaces it. A failed write leaves it as it was; the read-back settles it.
+5. **`holiday` and `anti_frost` count as Off, `fixed` as held, `override` as an override, everything else as on schedule.**
+
+**Requests that belong together, in `permanent` mode**
+
+6. **Every mode goes into the queue at once,** as Off does today, and takes the room's unsent temperatures with it. Off and Auto drop them. Heat uses the newest and sends one hold.
+7. **Auto opens the same 300 ms window as Off,** in which a temperature is dropped with Auto's result. Heat closes a window, as today.
+8. **Either order in one request gives the same result.** HAP-NodeJS starts all handlers of a request before any goes on. So Heat can join the queue at once and pick up its temperature one microtask later, still before its write starts. Do not delay Heat to wait for a temperature.
+9. **Callers of a temperature that Heat took get the result of Heat's write.**
+10. **`shutdown()`** ([decision 15](../decisions.md)): Off, Heat, Auto and child lock already in the queue are still sent, and a temperature waiting on its own is rejected. A temperature that Heat took is part of Heat and goes with it. Heat must never go out with an older temperature because its own was dropped.
+
+**The kept temperature** ([what replaces it](#the-kept-temperature))
+
+11. One value per room in `accessory.context`, written when it is chosen, never at shutdown: Homebridge 1.6.0 saves before it tells plugins to stop.
+12. A hold replaces it once Warmup accepts the hold. A temperature alone in an Off room replaces it at its turn.
+13. **A reading that shows a hold replaces it only if it was requested at least 15 s after the plugin's last write to the room.** Before that the reading may still carry the previous target.
+14. **"With Off" means within the 300 ms, or still unsent when Off arrives.** Such a temperature is dropped and not kept. One that comes later is kept for the next Heat. The room stays Off either way.
+15. An override's temperature, the kept one and `comfortTemp` count only inside the room's range.
+
+**The setting**
+
+16. `holdMode`, trimmed and in any case. Absent or empty means `permanent`. Any other value means `permanent` too, with one warning naming the two valid words.
+17. The log states the mode once per start.
+18. `config.schema.json` offers the two words with `permanent` as the default, and says that `duration` only counts with `timed`.
+
+**`timed` mode** sends what 3.x sends, apart from Off winning (row B) and the second reading above. Keep its path separate instead of threading conditions through the new one.
+
+## Guards already in the code
+
+Tried in a scratch copy: once temperatures go out by another client method, 16 of the 318 tests fail. All are in `platform-state.test.js`, and all pin 3.x behaviour with a config that names no `holdMode`:
+
+- "target temperature debounce resolves every caller …"
+- "writes for one accessory are serialized …"
+- "a reading that arrives while a change is waiting or being sent is ignored"
+- "keeps the room for a temperature still waiting, until the next reading"
+- 12 in "Off wins over a temperature"
+
+**Allowed:** adding `holdMode: 'timed'` to the config these tests use. **Not allowed:** changing an assertion.
+
+**Watch the tests that would go on passing.** Several in "Off wins over a temperature" assert that `setTargetTemperature` was *not* called, which is always true in permanent mode. Run that whole group in `timed`, and give permanent mode its own versions that check the new method.
+
+The client must still leave `client.room` alone after a write ("write cache behaviour").
+
+## Tests
+
+Shown failing first, in `permanent` mode unless named:
+
+1. A temperature on a room on schedule, on an override and already held: one hold each, no override.
+2. Heat with a temperature, both orders: one write, a hold at that temperature, both callers answered.
+3. Auto with a temperature, both orders: the schedule alone.
+4. A temperature alone in a room that is Off, then again under `holiday` and `anti_frost`: nothing sent, the caller succeeds, the room is read back. The next Heat holds it, also in a new platform given the saved `context`.
+5. Off still on its way and a temperature 400 ms after it: nothing is sent if Off is accepted, a hold if it is refused.
+6. A temperature, then Heat 0.5 s later: the hold stays and nothing more is sent. Also in `timed`, where the override stays.
+7. A room on an override, Off, then Heat 0.5 s later: a hold at the kept or comfort temperature. In `timed`: the schedule.
+8. Heat with nothing chosen holds `comfortTemp`. With `comfortTemp` missing or out of range it resumes the schedule and logs why.
+9. Heat on a running override holds its temperature, even with an older kept one. An old `overrideTemp` in any other mode is ignored.
+10. The minimum temperature in an Off room, alone and with Heat: not kept, not held.
+11. A temperature queued behind a slow write, then Auto: dropped.
+12. `shutdown()` while Heat with 21° is queued: the hold at 21° is still sent, and no other temperature.
+13. A reading with the old target 2 s after a new hold does not replace the kept temperature. A hold made in the Warmup app does, at a later reading.
+14. The setting: absent, empty, `" Timed "`, `"permanent"`, a mistyped word, a non-string.
+15. The write's exact document and variables, and its refusal without a room id.
+
+The decision function gets the whole table as a unit test. A room with no thermostat, or without `comfortTemp`, must not throw.
+
+## Upgrade
+
+The list is in [Row C, planned](#row-c-planned). The CHANGELOG puts it under a breaking change, and the README says it where someone upgrading will look. In particular: a temperature alone no longer heats a room that is Off, Heat no longer resumes the schedule, and going back to 3.x does not release held rooms.
+
+## Not in this row
+
+What Frost Protection and Vacation do to the plugin's record of the room, and their README text (row D). The countdown (C2). What an Off room's tile shows (queue row 15). The version number.
+
+## Stop and report
+
+- If a test outside the 16 has to change, or an assertion anywhere.
+- If two writes for one request cannot be avoided.
+- If any path could send a write without a room id.
+
+## Evidence owed
+
+- Tests 1 to 15 failing before and passing after, and the gate.
+- Tests 2 and 3 repeated over HTTP against a real HAP-NodeJS server, as for row B: both orders, in one request and in two.
+- The list of what each HomeKit action sent in 3.13.2 and sends now, in both modes.
+- **On hardware, at row G:** the list under [Owed at row G for row C](#owed-at-row-g-for-row-c).
+
+## Read by
+
+A fresh Claude session that did not build it, not Fable ([decision 13](../decisions.md)). Then the lead's security read before a push, or that session's if Opus builds.
+
+---
+
+# Lead's brief of queue row 18
+
+**Child lock works.** Every lock and unlock from HomeKit is refused by Warmup today. One addition to the query fixes that. This is row E.
+
+## The owner's choice
+
+| Option | What it means |
+|---|---|
+| **1. A patch, 3.13.3, now (lead's pick)** | Users get a working lock without waiting for 4.0 and its beta. Costs the owner one more release: a hardware check, a push and a tag |
+| 2. With 4.0 | One release less. The tile stays broken until 4.0 is final |
+
+The change is the same either way. `src/lib/` does not differ between `main` and `research`.
+
+## Why
+
+`deviceAdvanced` returns a `Room`, and GraphQL requires a query to name at least one field of it. Ours names none, so Warmup answers HTTP 409, and HomeKit shows an error. The same query ending in `{ id }` was accepted in the [write test](#write-test-2026-12-22).
+
+It is the only one. In the schema every other mutation the plugin sends returns a Boolean, which takes no fields.
+
+The tests missed it because their stub accepts any query, and [QA_TESTS.md](../../QA_TESTS.md) says that child lock was never exercised on a real host. Whether Warmup ever accepted the old query is not known.
+
+## Files
+
+- `src/lib/warmup4ie.js`: the one query
+- `test/unit/wire-format.test.js`
+- `README.md` (the `disableChildLock` row and "Child lock tile in HomeKit doesn't actually lock my thermostat"), the `disableChildLock` description in `config.schema.json`, its comment in CLAUDE.md, and `CHANGELOG.md`
+
+No change to `src/index.js`, the tile, the setting or its default.
+
+## Held to
+
+1. **Exactly the accepted query:** `… { deviceAdvanced(lid: $lid, rid: $rid, lock: $lock) { id } }`. Same variables, same types, nothing else selected.
+2. **The texts stop blaming the model.** They say that the Element accepts the command and ignores it. While every command is refused, nobody can have seen that. Say that up to 3.13.2 every lock command was refused, and that `disableChildLock` hides the tile for anyone who does not want it or whose thermostat ignores it.
+3. **The CHANGELOG says what can surprise:** a scene or automation that sets the lock has failed until now and will start to lock the thermostat's screen. Unlock it from the same tile.
+
+## Tests
+
+Shown failing first: the lock query matches the accepted document exactly. The three existing child-lock tests pass unchanged.
+
+## As a patch from `main`
+
+- Branch from `origin/main`, which is 3.13.2, and carry only this change. Nothing from `research` comes along.
+- The CHANGELOG entry goes under its own `3.13.3` heading. `main` has no unreleased section.
+- `npm version patch` gives 3.13.3. The release workflow on `main` is the older one and publishes a stable version correctly.
+- **Release it before 4.0.0 is final.** After that, npm refuses an older version as `latest`. A 4.0 beta in between does no harm.
+- Then merge `main` into `research`, so that 4.0 contains the fix and its CHANGELOG entry. Expect a conflict in the CHANGELOG only.
+
+## With 4.0
+
+The same change on `research`, at any point between other rows, with the entry in the unreleased section. Remove "on models that ignore child lock" from row A's entry there, for the same reason as point 2.
+
+## Upgrade
+
+Nothing to do. Someone who hid the tile because it did not work can set `disableChildLock` back to `false`.
+
+## Stop and report
+
+If anything beyond the query has to change to make the lock work.
+
+## Evidence owed
+
+- The test failing before and passing after, and the gate.
+- **Before the tag, on the owner's Homebridge host, by the owner:** lock from the Home app, and the thermostat's screen refuses touch; unlock, and it accepts it again; no "Set ChildLock … failed" in the log. The write test only re-sent the current value, so no panel has been seen locking. If the screen ignores the command although Warmup reports the lock as on, the fix is still right, and the README names that model.
+
+## Read by
+
+A fresh Claude session that did not build it, then the lead's security read, or that session's if Opus builds.
+
+---
+
+# Lead's sorting of queue row 19
+
+**A fault, on thin evidence.** The time left that HomeKit gets is `overrideDur` as Warmup reports it. In the write test it read 2 at the start of a 2-minute override and still 2 at 1:49, so a one-hour override may show 60 minutes until it ends. One short run cannot tell "never counts down" from "updates rarely".
+
+- **It does not belong in row C.** In permanent mode only an override started in the Warmup app has a countdown at all, and a hold reads 0. It is its own row, C2, after C.
+- **It needs no owner decision:** it corrects a number and changes nothing the plugin sends.
+- **It need not wait for more evidence.** The brief below gives the right number whether Warmup counts down or not.
+
+# Lead's brief of queue row 19
+
+**The countdown counts down.** The remaining time shrinks while an override runs, and is 0 when none does.
+
+## Files
+
+`src/lib/state.js` for the calculation, `src/index.js`, their tests, and a CHANGELOG line.
+
+## Held to
+
+1. **Time left = the smaller of** the minutes Warmup reports **and** the minutes at the start less the time passed since. Never below 0.
+2. **The start** is the first reading that shows the override, or the moment Warmup accepts one the plugin sent (`timed` mode).
+3. **A new start** when the reported minutes go up, when the override temperature changes, or when no override ran in the reading before.
+4. **0 whenever `runMode` is not `override`.**
+5. The start is kept in `accessory.context` with the time of day, so that a restart does not begin the count again.
+
+**Known limits, for the CHANGELOG or a comment:** an override started in the Warmup app counts from the first reading, so it can show up to one polling interval too much. If the app starts an identical one again and Warmup really does not count down, the plugin cannot notice.
+
+## Tests
+
+Shown failing first: 60 minutes reported three times over ten minutes gives 60, 55 and 50. Then: a source that does count down is not subtracted twice; a new override starts again; a held room, a room on schedule and one that is Off read 0; a restart half way.
+
+## Evidence owed
+
+The tests failing before and passing after, and the gate. **On hardware, when convenient:** start an override of 15 minutes or more in the Warmup app and run the read-only probe at once and ten minutes later. It shows whether Warmup's number moves. The row does not wait for it.
+
+## Read by
+
+A fresh Claude session that did not build it.
 
 ---
 
