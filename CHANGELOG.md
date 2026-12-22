@@ -7,6 +7,20 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **A tile now follows a change within seconds, and an older reading no longer
+  undoes it.** The plugin reads Warmup back about 2 seconds after a change to a
+  room, successful or not, once for a burst of changes, and ignores any reading
+  of a room that was requested before its latest change finished. This costs one
+  extra request to Warmup after a change and records one extra Eve history
+  point. On models that ignore child lock, the lock tile now corrects itself
+  within seconds instead of at the next poll.
+
+---
+
 ## [3.13.2] — 2026-08-30
 
 ### Fixed

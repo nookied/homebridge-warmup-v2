@@ -1355,4 +1355,277 @@ describe('warmup4ie dynamic platform', () => {
     platform.shutdown();
     expect(platform._pollTimer).toBeNull();
   });
+
+  // After a write the plugin reads Warmup back, and never shows a reading that
+  // is older than the write.
+  describe('refresh after a write', () => {
+    // Mirrors REFRESH_AFTER_WRITE_MS in src/index.js.
+    const REFRESH_AFTER_WRITE_MS = 2000;
+    const FIRST = 100001;
+    const SECOND = 100002;
+
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['queueMicrotask'] }));
+    afterEach(() => jest.useRealTimers());
+
+    const advance = (ms) => jest.advanceTimersByTimeAsync(ms);
+    const flush = () => advance(0);
+    const tick = (platform) => advance(platform.refresh * 1000);
+
+    async function launched() {
+      const platform = new PlatformCtor(
+        fakeLog(), { username: 'one@example.com', password: 'p' }, api
+      );
+      api.emit('didFinishLaunching');
+      await flush();
+      return platform;
+    }
+
+    // What Warmup reports for a room from now on.
+    function reports(roomId, overrides) {
+      clients[0].room[roomId] = room(roomId, `Room ${roomId}`, overrides);
+    }
+
+    function addSecondRoom(platform) {
+      reports(SECOND);
+      platform.reconcileAccessories(clients[0].room.filter(Boolean));
+    }
+
+    // The next `getStatus` answers with the rooms as they are when it is asked,
+    // but only once released.
+    function holdNextRead() {
+      let release;
+      clients[0].getStatus.mockImplementationOnce(() => {
+        const snapshot = clients[0].room.filter(Boolean);
+        return new Promise((resolve) => { release = () => resolve(snapshot); });
+      });
+      return () => release();
+    }
+
+    const accessoryFor = (platform, roomId) => platform.accessories.get(`UUID(warmup4ie:${roomId})`);
+    const thermostat = (platform, roomId, characteristic) => accessoryFor(platform, roomId)
+      .getService(api.hap.Service.Thermostat)
+      .getCharacteristic(characteristic);
+    const modeOf = (platform, roomId) => thermostat(platform, roomId, 'TargetHeatingCoolingState');
+    const setpointOf = (platform, roomId) => thermostat(platform, roomId, 'TargetTemperature');
+
+    test('an accepted mode change is read back once, shortly after, and the tile takes it', async () => {
+      const platform = await launched();
+      const mode = modeOf(platform, FIRST);
+      reports(FIRST, { runMode: 'off' });
+      mode.updateValue.mockClear();
+
+      await mode._invokeSet(0);
+      await advance(REFRESH_AFTER_WRITE_MS - 1);
+      expect(clients[0].getStatus).not.toHaveBeenCalled();
+      await advance(1);
+
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+      expect(mode.updateValue).toHaveBeenLastCalledWith(0);
+      expect(accessoryFor(platform, FIRST).context.room.runMode).toBe('off');
+    });
+
+    test('changes to two rooms close together cost one read', async () => {
+      const platform = await launched();
+      addSecondRoom(platform);
+
+      await modeOf(platform, FIRST)._invokeSet(0);
+      await advance(500);
+      await modeOf(platform, SECOND)._invokeSet(0);
+      await advance(REFRESH_AFTER_WRITE_MS * 2);
+
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+    });
+
+    test('a poll requested before a change does not put the old state back', async () => {
+      const platform = await launched();
+      const accessory = accessoryFor(platform, FIRST);
+      const mode = modeOf(platform, FIRST);
+      const shown = accessory.context.room;
+
+      reports(FIRST);                       // still on schedule, as a new object
+      const release = holdNextRead();
+      await tick(platform);
+      await mode._invokeSet(0);
+      mode.updateValue.mockClear();
+      reports(FIRST, { runMode: 'off' });
+      release();
+      await flush();
+
+      expect(mode.updateValue).not.toHaveBeenCalled();
+      expect(accessory.context.room).toBe(shown);
+
+      await advance(REFRESH_AFTER_WRITE_MS);
+      expect(mode.updateValue).toHaveBeenLastCalledWith(0);
+      expect(accessory.context.room.runMode).toBe('off');
+    });
+
+    test('a refresh that falls due during a poll runs once, after it', async () => {
+      const platform = await launched();
+      let running = 0;
+      let mostAtOnce = 0;
+      let release;
+      clients[0].getStatus = jest.fn(async () => {
+        mostAtOnce = Math.max(mostAtOnce, ++running);
+        // Only the first read is held open.
+        if (!release) await new Promise((resolve) => { release = resolve; });
+        running--;
+        return clients[0].room.filter(Boolean);
+      });
+
+      await tick(platform);
+      await modeOf(platform, FIRST)._invokeSet(0);
+      await advance(REFRESH_AFTER_WRITE_MS * 2);
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+
+      release();
+      await flush();
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(2);
+      await advance(REFRESH_AFTER_WRITE_MS * 2);
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(2);
+      expect(mostAtOnce).toBe(1);
+    });
+
+    test('a rejected change is read back too', async () => {
+      const platform = await launched();
+      clients[0].setRoomOff = jest.fn(async () => { throw new Error('Warmup network error: timeout'); });
+
+      await expect(modeOf(platform, FIRST)._invokeSet(0)).rejects.toMatchObject({ status: -70408 });
+      await advance(REFRESH_AFTER_WRITE_MS);
+
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+    });
+
+    test('in a stale poll, a room that was not changed still updates', async () => {
+      const platform = await launched();
+      addSecondRoom(platform);
+      reports(SECOND, { runMode: 'fixed' });
+      const release = holdNextRead();
+      await tick(platform);
+      await modeOf(platform, FIRST)._invokeSet(0);
+      modeOf(platform, SECOND).updateValue.mockClear();
+      release();
+      await flush();
+
+      expect(modeOf(platform, SECOND).updateValue).toHaveBeenCalledWith(1);
+      expect(accessoryFor(platform, SECOND).context.room.runMode).toBe('fixed');
+    });
+
+    test('HomeKit is answered by the write, before any read', async () => {
+      const platform = await launched();
+      clients[0].getStatus = jest.fn(() => new Promise(() => {}));   // never returns
+
+      await modeOf(platform, FIRST)._invokeSet(0);
+      expect(clients[0].getStatus).not.toHaveBeenCalled();
+
+      await advance(REFRESH_AFTER_WRITE_MS);
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+    });
+
+    test('after shutdown no refresh runs, waiting or newly asked for', async () => {
+      const platform = await launched();
+      addSecondRoom(platform);
+      let release;
+      clients[0].setRoomOff = jest.fn((roomId) => (roomId === SECOND
+        ? new Promise((resolve) => { release = resolve; })
+        : Promise.resolve()));
+
+      await modeOf(platform, FIRST)._invokeSet(0);           // its refresh is waiting
+      platform.shutdown();
+      await advance(REFRESH_AFTER_WRITE_MS * 2);
+      expect(clients[0].getStatus).not.toHaveBeenCalled();
+
+      const late = modeOf(platform, SECOND)._invokeSet(0);   // finishes after shutdown
+      await flush();
+      release();
+      await late;
+      await advance(REFRESH_AFTER_WRITE_MS * 2);
+      expect(clients[0].getStatus).not.toHaveBeenCalled();
+    });
+
+    test('a read that ends after shutdown pushes nothing', async () => {
+      const platform = await launched();
+      const mode = modeOf(platform, FIRST);
+      reports(FIRST, { runMode: 'off' });
+      const release = holdNextRead();
+      await tick(platform);
+
+      platform.shutdown();
+      mode.updateValue.mockClear();
+      release();
+      await flush();
+
+      expect(mode.updateValue).not.toHaveBeenCalled();
+    });
+
+    test('a reading that arrives while a change is waiting or being sent is ignored', async () => {
+      const platform = await launched();
+      const accessory = accessoryFor(platform, FIRST);
+      const setpoint = setpointOf(platform, FIRST);
+      const shown = accessory.context.room;
+      let release;
+      clients[0].setTargetTemperature = jest.fn(() => new Promise((resolve) => { release = resolve; }));
+      reports(FIRST, { targetTemp: 190 });
+
+      // A poll lands inside the 300 ms wait.
+      await advance(platform.refresh * 1000 - 100);
+      setpoint.updateValue.mockClear();
+      const write = setpoint._invokeSet(22);
+      await advance(100);
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+      expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+      expect(setpoint.updateValue).not.toHaveBeenCalled();
+      expect(accessory.context.room).toBe(shown);
+
+      // The next one lands while the request is on its way.
+      await tick(platform);
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(2);
+      expect(clients[0].setTargetTemperature).toHaveBeenCalledTimes(1);
+      expect(setpoint.updateValue).not.toHaveBeenCalled();
+      expect(accessory.context.room).toBe(shown);
+
+      release();
+      await write;
+      await advance(REFRESH_AFTER_WRITE_MS);
+      expect(setpoint.updateValue).toHaveBeenLastCalledWith(19);
+    });
+
+    test('a slow change in one room holds the read until it has finished', async () => {
+      const platform = await launched();
+      addSecondRoom(platform);
+      let release;
+      clients[0].setRoomOff = jest.fn((roomId) => (roomId === SECOND
+        ? new Promise((resolve) => { release = resolve; })
+        : Promise.resolve()));
+
+      await modeOf(platform, FIRST)._invokeSet(0);
+      const slow = modeOf(platform, SECOND)._invokeSet(0);
+      await advance(REFRESH_AFTER_WRITE_MS * 3);
+      expect(clients[0].getStatus).not.toHaveBeenCalled();
+
+      release();
+      await slow;
+      await advance(REFRESH_AFTER_WRITE_MS);
+      expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+    });
+
+    test('a room-list change in the same reading does not push a stale room', async () => {
+      const platform = await launched();
+      const accessory = accessoryFor(platform, FIRST);
+      const mode = modeOf(platform, FIRST);
+      const shown = accessory.context.room;
+
+      reports(FIRST);
+      reports(SECOND);                      // added in the Warmup app
+      const release = holdNextRead();
+      await tick(platform);
+      await mode._invokeSet(0);
+      mode.updateValue.mockClear();
+      release();
+      await flush();
+
+      expect(accessoryFor(platform, SECOND)).toBeDefined();
+      expect(mode.updateValue).not.toHaveBeenCalled();
+      expect(accessory.context.room).toBe(shown);
+    });
+  });
 });

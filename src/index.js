@@ -35,6 +35,8 @@ const { version: PLUGIN_VERSION, name: PLUGIN_NAME } = require('../package.json'
 const PLATFORM_NAME = 'warmup4ie';
 
 const SLIDER_DEBOUNCE_MS = 300;
+// How long after a write settles before Warmup is read back.
+const REFRESH_AFTER_WRITE_MS = 2000;
 const DEFAULT_REFRESH_SECONDS = 60;
 const MIN_REFRESH_SECONDS = 30;
 const MAX_REFRESH_SECONDS = 600;
@@ -195,9 +197,19 @@ function warmup4iePlatform(log, config = {}, api) {
   // accessory. See enqueueAccessoryWrite: without it two writes for the same
   // room can be in flight simultaneously and land out of order.
   this._writeChains = new Map();
+  // Map<UUID, {pending, settledAt}> — per-room writes, so that a reading older
+  // than one of them is never shown. See isStaleReading.
+  this._roomWrites = new Map();
+  // Orders read requests against settled writes. A counter, not a clock.
+  this._sequence = 0;
   this._pollTimer = null;
-  // Guards against setInterval stacking a second poll on top of a slow one.
+  // True while a read is running, whether the interval or a write asked for it.
+  // Guards against stacking a second one on top of a slow one.
   this._pollInFlight = false;
+  this._refreshTimer = null;
+  // A refresh fell due during a read, so it runs when that read ends.
+  this._refreshDue = false;
+  this._stopped = false;
 
   if (api && typeof api.on === 'function') {
     // Wait for Homebridge to finish loading all cached accessories before
@@ -248,8 +260,9 @@ warmup4iePlatform.prototype = {
 
   // Compute the desired set of accessories from `rooms`, then issue
   // register/unregister deltas to Homebridge so the on-disk cache + HomeKit
-  // bridge match the Warmup account.
-  reconcileAccessories: function (rooms) {
+  // bridge match the Warmup account. `isStale` names the accessories whose
+  // reading in `rooms` is too old to show.
+  reconcileAccessories: function (rooms, isStale = () => false) {
     // Defensive: an empty rooms array is *probably* a transient Warmup
     // hiccup (the user didn't actually delete every thermostat). Skip
     // unregistering cached accessories — they'll show "Not Responding"
@@ -269,6 +282,8 @@ warmup4iePlatform.prototype = {
 
       let accessory = this.accessories.get(accessoryUuid);
       if (accessory) {
+        // Re-attaching pushes the reading, so leave this one as it is.
+        if (isStale(accessoryUuid)) return;
         debug('Restoring services on cached accessory: %s', room.roomName);
         // Display name might have changed in the Warmup app; refresh.
         accessory.displayName = room.roomName;
@@ -299,6 +314,7 @@ warmup4iePlatform.prototype = {
         this.accessories.delete(accUuid);
         this._debouncers.delete(accUuid);
         this._writeChains.delete(accUuid);
+        this._roomWrites.delete(accUuid);
       }
     }
     if (stale.length) {
@@ -322,53 +338,72 @@ warmup4iePlatform.prototype = {
 
   startPolling: function () {
     this.shutdown();
+    this._stopped = false;
     this._pollTimer = setInterval(async () => {
-      // Skip this tick if the previous poll is still running. A poll can take
-      // up to three requests (initial → re-auth → retry) at REQUEST_TIMEOUT_MS
-      // each, which since the 20 s timeout can exceed
-      // MIN_REFRESH_SECONDS. Without this, setInterval would stack a second
-      // poll on top of a slow one: both would rewrite the room cache and push
-      // characteristics, wasting requests against an API we already know to
-      // be struggling at that moment.
+      // Skip this tick if a read is still running. A read can take up to three
+      // requests (initial → re-auth → retry) at REQUEST_TIMEOUT_MS each, which
+      // since the 20 s timeout can exceed MIN_REFRESH_SECONDS. Without this,
+      // setInterval would stack a second read on top of a slow one: both would
+      // rewrite the room cache and push characteristics, wasting requests
+      // against an API we already know to be struggling at that moment.
       if (this._pollInFlight) {
         this.log.debug('Skipping poll — previous one still in flight');
         return;
       }
-      this._pollInFlight = true;
-      try {
-        if (!this.thermostats) return;
-        const rooms = await this.thermostats.getStatus();
-        // Rooms can be added or removed in the MyHeating app while Homebridge
-        // is running. Discovery used to run only at `didFinishLaunching`, so
-        // neither reached HomeKit until a restart.
-        //
-        // Only reconcile when the room set actually differs: reconciling
-        // re-attaches every service and calls `updatePlatformAccessories`,
-        // which makes Homebridge rewrite its on-disk accessory cache. Doing
-        // that on every tick would be constant disk churn on a Pi's SD card
-        // for no benefit.
-        if (roomSetChanged(this, rooms)) {
-          this.log.info('Warmup room list changed — reconciling accessories');
-          this.reconcileAccessories(rooms);
-        }
-        rooms.forEach((room) => updateAccessoryState(this, room));
-        pushLocationSwitchStates(this);
-      } catch (err) {
-        this.log.error('Warmup poll failed:', err.message);
-      } finally {
-        // `finally`, not the end of `try` — the early `return` when
-        // `thermostats` is null and any throw must both clear the flag, or
-        // one failure would wedge polling permanently.
-        this._pollInFlight = false;
-      }
+      await this.readAndPush();
     }, this.refresh * 1000);
   },
 
+  // The one reading path, shared by the interval poll and the refresh after a
+  // write. Callers check `_pollInFlight` first.
+  readAndPush: async function () {
+    this._pollInFlight = true;
+    const requestedAt = ++this._sequence;
+    try {
+      if (!this.thermostats) return;
+      const rooms = await this.thermostats.getStatus();
+      if (this._stopped) return;
+      const isStale = (accessoryUuid) => isStaleReading(this, accessoryUuid, requestedAt);
+      // Rooms can be added or removed in the MyHeating app while Homebridge
+      // is running. Discovery used to run only at `didFinishLaunching`, so
+      // neither reached HomeKit until a restart.
+      //
+      // Only reconcile when the room set actually differs: reconciling
+      // re-attaches every service and calls `updatePlatformAccessories`,
+      // which makes Homebridge rewrite its on-disk accessory cache. Doing
+      // that on every tick would be constant disk churn on a Pi's SD card
+      // for no benefit.
+      if (roomSetChanged(this, rooms)) {
+        this.log.info('Warmup room list changed — reconciling accessories');
+        this.reconcileAccessories(rooms, isStale);
+      }
+      rooms.forEach((room) => {
+        if (!isStale(uuidForRoom(room.roomId))) updateAccessoryState(this, room);
+      });
+      pushLocationSwitchStates(this);
+    } catch (err) {
+      this.log.error('Warmup poll failed:', err.message);
+    } finally {
+      // `finally`, not the end of `try` — the early `return`s and any throw
+      // must all clear the flag, or one failure would wedge polling
+      // permanently.
+      this._pollInFlight = false;
+      if (this._refreshDue) {
+        this._refreshDue = false;
+        refreshAfterWrite(this);
+      }
+    }
+  },
+
   shutdown: function () {
+    this._stopped = true;
     if (this._pollTimer) {
       clearInterval(this._pollTimer);
       this._pollTimer = null;
     }
+    clearTimeout(this._refreshTimer);
+    this._refreshTimer = null;
+    this._refreshDue = false;
     // Cancel any pending debounce timers — they hold references to the
     // accessory and would otherwise fire after Homebridge has shut down.
     for (const perAcc of this._debouncers.values()) {
@@ -785,11 +820,67 @@ function enqueueAccessoryWrite(platform, accessory, task) {
   // Run `task` whichever way the previous write settled — one failure must
   // not strand every subsequent write for that accessory.
   const result = previous.then(task, task);
+
+  let writes = platform._roomWrites.get(key);
+  if (!writes) {
+    writes = { pending: 0, settledAt: 0 };
+    platform._roomWrites.set(key, writes);
+  }
+  writes.pending++;
+  const settled = () => {
+    writes.pending--;
+    writes.settledAt = ++platform._sequence;
+    scheduleRefresh(platform);
+  };
+  // Attached before the caller's own `await`, so the room is marked by the time
+  // HomeKit is answered. A failed write counts too: it may still have landed.
+  result.then(settled, settled);
+
   // The stored tail is only a sequencer, so swallow rejections on it; an
   // unhandled one would take Homebridge down. Callers still see the real
   // outcome through `result`.
   platform._writeChains.set(key, result.catch(() => {}));
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Reading back after a write. HomeKit is answered by the write itself; the
+// read follows on its own timer and only updates what is shown.
+// ---------------------------------------------------------------------------
+
+// Trailing edge: each settled write restarts the wait.
+function scheduleRefresh(platform) {
+  if (platform._stopped) return;
+  clearTimeout(platform._refreshTimer);
+  // The new timer replaces a refresh still waiting for a read to end.
+  platform._refreshDue = false;
+  platform._refreshTimer = setTimeout(() => refreshAfterWrite(platform), REFRESH_AFTER_WRITE_MS);
+}
+
+function refreshAfterWrite(platform) {
+  // A write still waiting or running asks again when it settles, so a burst of
+  // writes costs one read.
+  if ([...platform.accessories.keys()].some((id) => hasPendingWrite(platform, id))) return;
+  if (platform._pollInFlight) {
+    platform._refreshDue = true;
+    return;
+  }
+  platform.readAndPush();
+}
+
+// A temperature inside its debounce wait counts: it was asked for and has not
+// been sent.
+function hasPendingWrite(platform, accessoryUuid) {
+  const writes = platform._roomWrites.get(accessoryUuid);
+  const debouncers = platform._debouncers.get(accessoryUuid);
+  return Boolean((writes && writes.pending > 0) || (debouncers && debouncers.has('targetTemp')));
+}
+
+// Too old to show: a write to the room is waiting or running, or one settled
+// after this reading was requested.
+function isStaleReading(platform, accessoryUuid, requestedAt) {
+  const writes = platform._roomWrites.get(accessoryUuid);
+  return hasPendingWrite(platform, accessoryUuid) || Boolean(writes && writes.settledAt > requestedAt);
 }
 
 function getDebouncers(platform, accessory) {
