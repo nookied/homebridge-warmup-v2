@@ -5,6 +5,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's plan](#leads-plan): rows, the owner's answers, what the hardware probe decides
 - [Lead's brief of row A](#leads-brief-of-row-a): refresh after a write
 - [Lead's brief of row B](#leads-brief-of-row-b): Off wins
+- [Lead's sorting of the re-read of row B](#leads-sorting-of-the-re-read-of-row-b), and [the correction's brief](#leads-brief-of-row-bs-correction): one record of unsent temperatures
 - [The CTO's read](#the-ctos-read) and [the overseer's check](#overseers-check-of-the-ctos-read), with the owner's answers
 
 ---
@@ -354,6 +355,97 @@ No setting and no action, in either hold mode. A scene that sends Off with a tem
 
 - The three tests failing before and passing after, and the gate.
 - **On a real host, at row G:** a Home scene that sets a room to Off, saved while the room shows a temperature. Record what the plugin received, from the debug log, and that the room stays off for a full `refresh` after it. This also answers what Apple Home sends, which the research could not establish.
+
+---
+
+# Lead's sorting of the re-read of row B
+
+| Finding | Sorted as |
+|---|---|
+| [Re-read of `dc8bc42`](astra-read.md#re-read-of-dc8bc42): a temperature sent just after Off is on no list for a moment, so a later Off, `shutdown()` or newer temperature misses it | A fault. Correction row, briefed below |
+
+**Reproduced** offline on the real handlers at `7dd6f94`, all three sequences: Off, 100 ms, then 22°, Auto and a last action in one tick.
+
+| Last action | Sent after the Auto | Should be |
+|---|---|---|
+| Off | `deviceOff`, then `deviceOverride 22` | `deviceOff` |
+| `shutdown()` | `deviceOverride 22` | Nothing |
+| 23° | `deviceOverride 22` | `deviceOverride 23` |
+
+With the last action one event-loop turn later, all three are already right.
+
+**HomeKit cannot send this sequence.** The gap lasts until the next microtasks run, and the last action has to fall inside it:
+
+- **In one request:** it needs the mode, or the temperature, twice. HAP-NodeJS refuses a request that names a characteristic twice, with a 422 and no handler called. Run on 2.4.0; read in 0.11.0, which Homebridge 1.6 uses.
+- **In two requests:** microtasks run between them. Run on 2.4.0's own HTTP server with the plugin's handlers behind it: two requests in one packet, in two packets, and on two connections. All sent the right thing.
+- **`shutdown()`** comes from a process signal, which is a turn of its own. This one is reasoned, not run.
+
+**Mend it all the same.** Both of row B's faults have one cause: a temperature moves between places, and between two of them nothing can find it. Row C adds more decisions on top of this.
+
+---
+
+# Lead's brief of row B's correction
+
+**One record of unsent temperatures.** From the moment HomeKit hands over a temperature until its cloud call starts, it is on one record that Off, `shutdown()` and a newer temperature all look at.
+
+## Why one record
+
+An unsent temperature can now be in three places: `_debouncers`, `_queuedTemperatures`, and a local variable inside `setTemperatureAfterOff`. Registering the third as well would close this gap and leave the design that produced two of them. `_debouncers` has only ever held this one characteristic, so nothing else needs it.
+
+## Files
+
+`src/index.js`, `test/integration/platform-state.test.js`, and the line of CLAUDE.md's "How it runs" that describes `_debouncers`. No CHANGELOG line: row B is unreleased and its line stays true.
+
+## Held to
+
+1. **One record, per room, from handler entry.** It replaces `_debouncers` and `_queuedTemperatures`. No temperature is held only by a closure or a local variable across a wait.
+2. **An entry leaves in one of three ways, and its callers are answered once:**
+
+   | How it leaves | Its callers get |
+   |---|---|
+   | Its cloud call starts | That call's result |
+   | Off drops it | That Off's result, with the same HAP status if it fails |
+   | `shutdown()` | A rejection, as today (`-70402`) |
+
+3. **Check again after every wait.** Whatever resumes (the 300 ms timer, its turn in the write queue, the check of the Off window) acts only if the entry is still on the record and nothing else has moved it on.
+4. **A newer temperature replaces one that is not queued yet,** and every caller shares the result. One already queued is still sent on its own, in order, as today.
+5. **The Off window works as today.** A temperature inside it is decided once the other handlers of its request have started, so Auto or Heat listed second still saves it. A dropped one does not wait 300 ms to be answered.
+6. **The newest Off answers.** Off is accepted, and 100 ms later one request brings 21° and another Off, which fails. Today the 21° reports success, from the first Off. It has to fail with the second. HomeKit can send this one; nothing wrong goes to Warmup.
+7. **Readings.** `hasPendingWrite` counts what is on the record, so a dropped temperature stops blocking the room's readings.
+8. **Nothing else changes** in what is sent, in what order or when.
+
+The names and the shape of the record are the builder's choice.
+
+## Tests
+
+Shown failing against the current code first:
+
+1. The three sequences in the table above, each with Auto and with Heat. Assert what is sent and what every caller gets. For Off, once accepted and once rejected. For `shutdown()`, also that no timer is left.
+2. Point 6.
+
+All existing tests stay green. One may change: "a temperature that arrives just after Off is dropped and leaves nothing waiting" reads `_debouncers` by name, in the same tick as the call, when the entry is now rightly on the record. Assert the effect instead: a reading requested after Off has settled still reaches the room's tile.
+
+Wait past 300 ms before asserting that something was not sent.
+
+## Not in this row
+
+- What a temperature or a mode means in permanent mode (row C).
+- Merging queued temperatures, or changing the 300 ms.
+
+## Upgrade
+
+Nothing. Row B is unreleased, and no sequence HomeKit can send goes out differently.
+
+## Stop and report
+
+- If any other existing test has to change.
+- If point 8 cannot be met: name the sequence that changes.
+
+## Evidence owed
+
+- The new tests failing before and passing after, and the gate.
+- A search showing that `_debouncers` and `_queuedTemperatures` are gone from `src/` and `test/`.
+- The real Home scene check of [row B](#leads-brief-of-row-b) at row G, unchanged.
 
 ---
 
