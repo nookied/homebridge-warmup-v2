@@ -529,3 +529,16 @@ What the CTO draws from it:
 **Overseer's check:** the table matches the saved output; the clamp is in `effectiveTargetTemp`; the raw-response print is in the probe's error path. `comfortTemp` in the app and whether it can be empty are unknown.
 
 **Question 3** is being put to the owner by the CTO with these options: **A (CTO's pick)** a temperature remembered this session, then a running override's, then `fixedTemp` if in range, then `comfortTemp` if in range, else resume the schedule and log; **B** a new setting, default 21 °C; **C** resume the schedule.
+
+---
+
+# Read of row B and its correction, 2026-12-22
+
+By a fresh Claude Opus session that did not build it, on the tree committed as `43a8499` (before one test and two comment lines were added). **Code read: accepted. Security read: accepted.**
+
+- **Ran:** the gate; random and exhaustive interleavings against a model written from the briefs, with no mismatch and no unanswered caller; real HAP-NodeJS 2.4.0 over HTTP and 0.11.0 by direct call; the new tests against older code.
+- **Added after the read:** a test that a second Off starts the 300 ms again (the code was right and nothing covered it).
+- **Older behaviour noted, for row C:** Heat alone soon after Off can do nothing and still report success, because the handler trusts the last reading. 3.13.2 does the same. Row C's brief says whether `timed` mode fixes it too.
+- **Older behaviour noted, for queue row 16:** a temperature handed over after shutdown is still sent. Homebridge takes the bridge down first, so HomeKit cannot trigger it.
+- **Security:** the row only withholds writes; no new write, query or log above debug level; the published package is unchanged in contents.
+- **Still owed:** what Apple Home and Siri really send (queue row 14) and the scene check on a real host (row G). The main open question is the 300 ms.
