@@ -13,7 +13,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's read of row C](#leads-read-of-row-c) and [the sorting](#leads-sorting-of-the-read-of-row-c)
 - [Lead's sorting of queue rows 26 and 27](#leads-sorting-of-queue-rows-26-and-27), [four questions for the owner](#questions-for-the-owner) and [the brief of the pass](#leads-brief-of-queue-rows-21-22-26-and-27) (row D)
 - [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, and [the correction's brief](#leads-brief-of-the-passs-correction)
-- [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature
+- [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
@@ -34,16 +34,16 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 | C | `holdMode`, the `deviceFixed` call, and the new meaning of temperature, Heat and Auto | Hard to undo (3, 4); hard (c: client, handlers and config change together) | A2, and the answer about the wall display | [Below](#leads-brief-of-row-c) |
 | C2 | The countdown counts down (queue row 19) | Not small | D | [Below](#leads-brief-of-queue-row-19) |
 | D | One pass: what a room is doing, what Heat holds, the Frost Protection and Vacation switches, a start that fails (queue rows 21, 22, 26, 27) | Hard; hard to undo (3, 4) | C, and four [answers](#questions-for-the-owner) for its second half | [Below](#leads-brief-of-queue-rows-21-22-26-and-27) |
-| H | The Vacation temperature (queue row 30) | Hard to undo (3) | D | [Below](#leads-brief-of-queue-row-30) |
+| H | The Vacation temperature (queue row 30) | Hard to undo (3) | Dropped from 4.0 ([decision 30](../decisions.md)) | [Below](#leads-brief-of-queue-row-30) |
 | I | Standby brightness as a light (queue row 24) | Hard to undo (2, 3, 4) | D | [Below](#leads-brief-of-queue-row-24) |
-| J | Holds survive Frost Protection and Vacation (queue row 11) | Hard to undo (3, 4) | D, and the [whole-house check](#frost-and-vacation-check) | After the check |
+| J | Holds survive Frost Protection and Vacation (queue row 11) | Hard to undo (3, 4) | Dropped from 4.0 ([decision 30](../decisions.md)) | None |
 | E | Child lock: every command is refused today, because the query lacks its sub-selection (queue row 18) | Hard to undo (4) | The owner's choice of release | [Below](#leads-brief-of-queue-row-18) |
-| F | Release text: CHANGELOG entry, README, QA checklist | Small | C2, H, I and J | [Below](#leads-brief-of-row-f) |
+| F | Release text: CHANGELOG entry, README, QA checklist | Small | C2 and I | [Below](#leads-brief-of-row-f) |
 | G | QA checklist on a real Homebridge host, then the lead's security read of the whole push, then a beta before the final release ([decision 9](../decisions.md)) | Gate | F, and the release workflow change (queue row 13) | — |
 
 Status and order are in [the queue](../queue.md).
 
-One writer at a time: A, B, A2, C, D, C2, H, I and J all change `src/index.js`, so they run in that order. E touches only the client and texts and can go at any point.
+One writer at a time: A, B, A2, C, D, C2 and I all change `src/index.js`, so they run in that order. E touches only the client and texts and can go at any point.
 
 A and B change nothing about how long a temperature lasts. They fix faults that 3.13.2 has today and do not depend on the hardware result. They ship with 4.0, not as a 3.x patch ([decision 4](../decisions.md)).
 
@@ -63,7 +63,7 @@ Today, turning Frost Protection off puts every room on its schedule, including r
 | 1b | Held rooms return to their hold. All other rooms go to their schedule, as today |
 | 1c | Every room returns to what it was before, including Off. This also changes what happens to rooms that were Off, and the plugin has to remember them itself |
 
-**Decided:** 1a in 4.0 ([decision 5](../decisions.md)). 1b becomes its own piece after 4.0, once the [frost and vacation check](#frost-and-vacation-check) has shown what Warmup does.
+**Decided:** 1a in 4.0 ([decision 5](../decisions.md)). 1b is not in 4.0 ([decision 30](../decisions.md)). If it is taken up later, it needs the [frost and vacation check](#frost-and-vacation-check) first.
 
 **Vacation, what the code tells us:** turning it off sends `cancelHoliday` with only the location. The plugin names no room and sends nothing else, so Warmup alone decides what each room returns to.
 **What it cannot tell us:** whether a held room comes back held. The schema says only "Cancel holiday on location and all devices". A holiday can also end in the Warmup app or by its end date, without the plugin.
@@ -951,7 +951,7 @@ The builder's three interpretations are right as built.
 - **A reading already under way puts the switch back.** Frost Protection is on in Warmup and its switch shows Off until the next reading.
 - **Finding 4 is easier to hit than it reads.** HomeKit gives up after 9 s and the request after 20 s. A Heat tapped in between waits behind Off, is answered with success, sends nothing, and the room stays Off. No Warmup timeout of this kind has been observed.
 
-**Order:** [the pass](#leads-brief-of-queue-rows-21-22-26-and-27), C2, queue rows 30 and 24, row 11, F, then G.
+**Order:** [the pass](#leads-brief-of-queue-rows-21-22-26-and-27), its [correction](#leads-brief-of-the-passs-correction), C2, queue row 24, F, then G.
 
 # Lead's brief of row C's correction
 
@@ -973,7 +973,7 @@ CHANGELOG, README, `QA_TESTS.md`, CLAUDE.md. The roadmap and the queue are the o
 
 ## Held to
 
-1. **CHANGELOG: one entry for 4.0.** The child-lock fix, written as 3.13.3, moves into it, because 3.13.3 is not released on its own. What changes for someone upgrading comes first: temperatures stay, a temperature alone no longer heats an Off room, Heat no longer follows the schedule, how to keep the old behaviour, and that going back to 3.x does not release held rooms. Then the fixes. The GitHub release shows the whole file, so the top has to stand on its own.
+1. **CHANGELOG: one entry for 4.0.** The child-lock fix, written as 3.13.3, moves into it, because 3.13.3 is not released on its own. What changes for someone upgrading comes first: temperatures stay, a temperature alone no longer heats an Off room, Heat no longer follows the schedule, how to keep the old behaviour, and that going back to 3.x does not release held rooms, and that a hold ends when Frost Protection is turned off. Then the fixes. The GitHub release shows the whole file, so the top has to stand on its own.
 2. **Name and date.** The entry is headed `4.0.0-beta.0` for the first beta, dated the day it is tagged. Later betas add to it, and the final release renames it to `4.0.0`.
 3. **Say only what was seen.** The entry names what no thermostat has shown yet, from row G's list as it then stands. A sentence that row G later proves wrong is corrected before the final release.
 4. **README, a short paragraph on the beta,** which is removed again at the final release: install `homebridge-warmup4ie-v2@beta`, expect rough edges, report on GitHub. To go back: set held rooms to Auto, then install `@latest`. After 4.0.0 the `beta` name still points at the last beta, so testers move with `@latest`.
@@ -1122,7 +1122,7 @@ A trial of all of it, in a scratch copy, changed or added about 190 lines of `sr
 15. **Frost Protection off sends nothing when no room is in frost.** The caller gets success and the rooms' records stay as they are. If any room is in frost, it is sent for the whole house, as today.
 16. **It counts as a write to every room and to both switch tiles:** the same guards against old readings, and the same two read-backs. A switch tile ignores a reading that is too old for the switch itself; one room being changed must not freeze it.
 17. **What is sent stays the same:** one request for the house, nothing after `cancelHoliday`.
-18. **Room for queue row 11.** Write the switch's turn as one function that ends by naming the mode each room was left in. Row 11 will then add a hold per room inside that turn, and only it will differ by room. Build nothing else for it: no memory of earlier modes, no setting.
+18. **Room for queue row 11.** (Dropped from 4.0 after this was built. The function stays as it is.) Write the switch's turn as one function that ends by naming the mode each room was left in. Row 11 will then add a hold per room inside that turn, and only it will differ by room. Build nothing else for it: no memory of earlier modes, no setting.
 
 **A start that fails**
 
@@ -1142,7 +1142,7 @@ A trial of all of it, in a scratch copy, changed or added about 190 lines of `sr
 **Texts**
 
 25. README: what happens when Warmup cannot be read, after a failed start, and with a wrong password. A short section on the two switches: both are for the whole house; Frost Protection off puts every room on its schedule, held and Off rooms included, and Heat then returns to the last chosen temperature; after Vacation, Warmup decides. Heat or Auto takes one room out. What Warmup does with that has not been seen, so say what the plugin sends, not more.
-26. "Upgrading from 3.x": a hold ends when Frost Protection is turned off. (Row 11 changes this and the section above.)
+26. "Upgrading from 3.x": a hold ends when Frost Protection is turned off.
 27. CHANGELOG: each fault as a fix, in plain words. CLAUDE.md: "How it runs" points 2, 3 and 7, the config of the 4.0 section, and its "Not built" paragraph.
 
 ## If the owner answers otherwise
@@ -1259,7 +1259,7 @@ Security read of `4119a80..c6409fd` (`1b6f2d0`, `90d8af9`, `0f809a8`, `c6409fd`)
 | 6. Child lock without a room id would be refused, not reach the house | Correct, and my sorting was wrong. Changed there. The check is still worth having |
 | 7. An account with no rooms is tried every 15 minutes at most, not at every poll | Right as built, and what point 21 asked for. The first room of a new account can take 15 minutes to appear, or a restart |
 
-**Owed:** the table of row C and one scene over HTTP against HAP-NodeJS. The brief asks for it, and I have not seen it. The hardware list of the brief stays for row G.
+**Run by the builder, not by me:** row C's table (60 cells) and 8 switch scenes over HTTP against HAP-NodeJS 2.4.0 and 0.11.2, all sent as briefed. The code before the last commit fails 5 of the 8 scenes. The script is not in the repository. The hardware list of the brief stays for row G, without the whole-house check.
 
 # Lead's brief of the pass's correction
 
@@ -1276,6 +1276,8 @@ Hard to undo (item 3, for point 1). `src/index.js`, `src/lib/hold.js`, their tes
 ---
 
 # Lead's brief of queue row 30
+
+**Dropped from 4.0 ([decision 30](../decisions.md)). Not to be built.** Kept in case it is taken up later.
 
 **A setting for the Vacation temperature.** Hard to undo (item 3). After the pass above, which changes the same switch.
 
