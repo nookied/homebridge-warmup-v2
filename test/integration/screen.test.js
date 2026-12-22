@@ -279,6 +279,32 @@ describe('the Screen light', () => {
       expect(warmup.sent()).toEqual([`screen ${level} ${FIRST}`]);
     });
 
+    test.each(['Off first', 'brightness first'])('Off, then Off with 60 %% in one later request (%s), sends 0', async (order) => {
+      await start();
+      const later = [() => turn(false), () => dim(60)];
+      if (order === 'brightness first') later.reverse();
+
+      const written = [turn(false)];
+      await advance(100);
+      written.push(...later.map((write) => write()));
+      await settle();
+
+      await expect(Promise.all(written)).resolves.toEqual(['success', 'success', 'success']);
+      expect(warmup.sent()).toEqual([`screen 0 ${FIRST}`]);
+    });
+
+    test('40 %, then On in a later request, sends 4', async () => {
+      await start();
+
+      const written = [dim(40)];
+      await advance(100);
+      written.push(turn(true));
+      await settle();
+
+      await expect(Promise.all(written)).resolves.toEqual(['success', 'success']);
+      expect(warmup.sent()).toEqual([`screen 4 ${FIRST}`]);
+    });
+
     test('On asked while a brightness waits behind a slow write sends that level', async () => {
       await start();
       const held = warmup.hold('deviceFixed');
