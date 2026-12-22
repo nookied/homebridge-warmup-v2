@@ -480,6 +480,8 @@ You tap Off while an earlier change to that room is still on its way to Warmup, 
 - **Option 2:** the brief below.
 - **Option 3:** back to the lead for a brief. Sending a temperature at the moment of stopping has to respect Off and the 300 ms wait.
 
+**Chosen: option 1** ([decision 15](../decisions.md)). The row is closed and the brief below is not used.
+
 ---
 
 # Lead's brief of queue row 16
@@ -514,7 +516,9 @@ A fresh Claude session that did not build it, not Fable ([decision 13](../decisi
 
 ## Waits for the owner
 
-[Decision 9](../decisions.md) keeps two things for the owner's word: the change to the workflow, and the channel's name.
+**Answered:** `beta`, and the workflow change is approved ([decision 16](../decisions.md)).
+
+[Decision 9](../decisions.md) kept two things for the owner's word: the change to the workflow, and the channel's name.
 
 | Name | What users of the Homebridge UI get |
 |---|---|

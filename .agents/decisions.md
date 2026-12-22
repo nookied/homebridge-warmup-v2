@@ -18,3 +18,5 @@ Decisions that shape the project, newest last. Neutral wording; the owner's own 
 | 12 | 2026-12-22 | Does Astra's first read here carry a planted fault, as the roster asks of a model's first reads? | No, not this one: Astra is a proven reviewer. The rule stands otherwise |
 | 13 | 2026-12-22 | Who builds and reads from here on? | Claude models only, for now, to carry on through the roadmap. A fresh Claude session that did not build the work takes over Astra's reads; Fable is not included |
 | 14 | 2026-12-22 | May the overseer commit each reviewed piece as it goes? | Yes, locally on `research`. Pushes, merges and releases still wait for the owner's word |
+| 15 | 2026-12-22 | A change is waiting behind a slow one when Homebridge stops. Is it still sent? | As today: Off, Heat, Auto and child lock are sent if the earlier change finishes in time; a waiting temperature is dropped. No code change. [Detail](handoffs/permanent-hold.md#the-owners-choice) |
+| 16 | 2026-12-22 | The beta channel's name, and the workflow change that goes with it | `beta`, and the change to `release.yml` is approved. Every tag push still needs its own go-ahead |
