@@ -227,6 +227,8 @@ That's expected — only the 4iE has dual floor probes. Single-probe models retu
 ### Child lock tile in HomeKit doesn't actually lock my thermostat
 Versions up to 3.13.2 send a lock command that Warmup refuses, so locking and unlocking from HomeKit end in an error. Update to 3.13.3 or later.
 
+Before 3.13.3, one user reported that a **Warmup Element Wi-Fi** accepted the command but its screen stayed unlocked. Check the screen itself before you rely on the lock.
+
 If you don't want the lock tile, or your thermostat ignores the command (no `Set ChildLock … failed` in the log, yet the screen still accepts touch), set `"disableChildLock": true` in your config to hide it — it'll be removed on next restart. There's no reliable per-model capability flag in the Warmup API yet, so the toggle is opt-out.
 
 ### I don't want the Vacation Mode / Frost Protection switches in HomeKit
