@@ -48,7 +48,7 @@ homebridge-warmup4ie-v2/
 │   │   │   ├── discoverDevices()                 Login + fetch rooms → reconcileAccessories
 │   │   │   ├── reconcileAccessories(rooms)       Diff live vs cached → register/unregister/update deltas
 │   │   │   ├── startPolling()                    setInterval(getStatus + reconcile-if-changed + push); skips while a poll is in flight
-│   │   │   └── shutdown()                        Clear poll timer + pending debouncers (api 'shutdown' event)
+│   │   │   └── shutdown()                        Clear poll timer + unsent temperatures (api 'shutdown' event)
 │   │   ├── loadFakeGatoHistory()                Deferred fakegato require — skipped entirely by disableHistory
 │   │   ├── attachAccessoryServices(p, acc, room) Idempotent service setup (Information/Thermostat/TemperatureSensor)
 │   │   ├── pushRoomState(acc, room)              Updates HAP characteristics from a room snapshot
@@ -137,7 +137,7 @@ homebridge-warmup4ie-v2/
 ## How it runs
 
 1. Homebridge calls `module.exports(homebridge)` → captures HAP types + `platformAccessory` ctor + `uuid` → `registerPlatform("homebridge-warmup4ie-v2", "warmup4ie", warmup4iePlatform, true)` (4th arg = dynamic).
-2. Homebridge instantiates `warmup4iePlatform(log, config, api)`. The constructor reads + clamps config, sets up `this.accessories: Map<UUID, PlatformAccessory>` and `this._debouncers: Map<UUID, Map<char, PendingDebounce>>`, and registers `api.on('didFinishLaunching', () => discoverDevices())` plus `api.on('shutdown', () => shutdown())`.
+2. Homebridge instantiates `warmup4iePlatform(log, config, api)`. The constructor reads + clamps config, sets up `this.accessories: Map<UUID, PlatformAccessory>` and `this._unsentTemperatures: Map<UUID, UnsentTemperature[]>` (every temperature whose cloud call has not started; Off, `shutdown()` and a newer temperature all look there), and registers `api.on('didFinishLaunching', () => discoverDevices())` plus `api.on('shutdown', () => shutdown())`.
 3. For each accessory in Homebridge's on-disk cache, `configureAccessory(accessory)` is called synchronously — we stash it in `this.accessories` keyed by UUID. Service handlers are NOT bound here (we don't yet know if Warmup still has the room).
 4. After all `configureAccessory` calls, `didFinishLaunching` fires → `discoverDevices()` constructs `new Warmup4IE(this, cb)`. The lib's `_bootstrap` runs `_login` (REST userLogin → token) → `_fetchRooms` (GraphQL `user.owned[].rooms` → normalize → fill `this.room[]`). The token is stored on the instance (`this._token`) and rides as the `warmup-authorization` header on every GraphQL request.
 5. `reconcileAccessories(rooms)` diffs live rooms vs `this.accessories`:
@@ -147,7 +147,7 @@ homebridge-warmup4ie-v2/
 6. Polling: single `setInterval` at `refresh` seconds. Each tick: `await thermostats.getStatus()` (GraphQL fetch) → `rooms.forEach(updateAccessoryState)` looks up the accessory by UUID and pushes characteristics + refreshes `accessory.context.room`.
 7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setTargetTemperature`). Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules one read-back `REFRESH_AFTER_WRITE_MS` (2 s) later, through the same `readAndPush()` as the poll; a reading requested before a room's latest write settled is ignored for that room.
 8. Token expiry (HTTP 401, REST code 100/102/103, GraphQL "token"/"auth"/"unauthorized"/"forbidden" message) triggers one re-auth + retry per request via `_authenticatedGraphQL`.
-9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears the poll interval and any pending debouncer timers (avoids zombie callbacks firing after Homebridge has stopped).
+9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears the poll interval and any unsent temperatures with their timers (avoids zombie callbacks firing after Homebridge has stopped).
 
 ## API client cheat sheet
 

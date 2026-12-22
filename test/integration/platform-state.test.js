@@ -1754,18 +1754,37 @@ describe('warmup4ie dynamic platform', () => {
 
       test('a temperature that arrives just after Off is dropped and leaves nothing waiting', async () => {
         const platform = await launched();
+        const setpoint = setpointOf(platform, FIRST);
+        await advance(platform.refresh * 1000 - SLIDER_DEBOUNCE_MS);
         await modeOf(platform, FIRST)._invokeSet(OFF);
         await advance(SLIDER_DEBOUNCE_MS - 1);
 
-        const late = setpointOf(platform, FIRST)._invokeSet(21);
-        const { UUID } = accessoryFor(platform, FIRST);
-        // An entry here would count as a write still to come, and the room's
-        // readings would be ignored while it stayed.
-        const leftWaiting = Boolean(platform._debouncers.get(UUID)?.has('targetTemp'));
-        await advance(SLIDER_DEBOUNCE_MS * 2);
+        let answered = false;
+        const late = setpoint._invokeSet(21).then((result) => { answered = true; return result; });
+        await flush();
+        expect(answered).toBe(true);                  // not after another 300 ms
 
+        // A poll falls due 1 ms later. A temperature still waiting would make
+        // the room ignore it.
+        reports(FIRST, { targetTemp: 190 });
+        setpoint.updateValue.mockClear();
+        await advance(1);
+        expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+        expect(setpoint.updateValue).toHaveBeenLastCalledWith(19);
+
+        await advance(SLIDER_DEBOUNCE_MS * 2);
         await expect(late).resolves.toBeUndefined();
-        expect(leftWaiting).toBe(false);
+        expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+      });
+
+      test('a second Off starts the 300 ms again', async () => {
+        const platform = await launched();
+        await modeOf(platform, FIRST)._invokeSet(OFF);
+        await advance(SLIDER_DEBOUNCE_MS - 100);
+        await modeOf(platform, FIRST)._invokeSet(OFF);
+        await advance(SLIDER_DEBOUNCE_MS - 100);   // past the first window only
+        setpointOf(platform, FIRST)._invokeSet(21);
+        await advance(SLIDER_DEBOUNCE_MS * 2);
         expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
       });
 
@@ -1834,6 +1853,88 @@ describe('warmup4ie dynamic platform', () => {
 
         expect(clients[0].setRoomOff).toHaveBeenCalledWith(FIRST);
         expect(clients[0].setTargetTemperature).toHaveBeenCalledWith(SECOND, 21);
+      });
+
+      // Off, and 100 ms later a temperature, a Heat or Auto that saves it, and
+      // one more action, all before anything that waits can go on.
+      describe.each([
+        { name: 'Heat', mode: HEAT },
+        { name: 'Auto', mode: AUTO }
+      ])('a temperature saved by $name, then in the same tick', ({ mode }) => {
+        const TIMED_OUT = { status: 'rejected', reason: { status: -70408 } };
+        const ACCEPTED = { status: 'fulfilled', value: undefined };
+
+        async function offThenSaved(last) {
+          const platform = await launched();
+          await modeOf(platform, FIRST)._invokeSet(OFF);
+          await advance(100);
+          const sent = [];
+          clients[0].setRoomAuto.mockImplementation(async () => { sent.push('resume'); });
+          clients[0].setTargetTemperature.mockImplementation(async (roomId, value) => { sent.push(value); });
+          clients[0].setRoomOff.mockImplementation(async () => { sent.push('off'); });
+
+          const outcomes = Promise.allSettled([
+            setpointOf(platform, FIRST)._invokeSet(22),
+            modeOf(platform, FIRST)._invokeSet(mode),
+            last(platform, sent)
+          ]);
+          const timers = jest.getTimerCount();
+          await advance(SLIDER_DEBOUNCE_MS * 2);
+          return { sent, timers, outcomes: await outcomes };
+        }
+
+        test('an accepted Off drops it', async () => {
+          const { sent, outcomes } = await offThenSaved((platform) => modeOf(platform, FIRST)._invokeSet(OFF));
+
+          expect(sent).toEqual(['resume', 'off']);
+          expect(outcomes).toEqual([ACCEPTED, ACCEPTED, ACCEPTED]);
+        });
+
+        test('a rejected Off drops it and rejects its caller', async () => {
+          const { sent, outcomes } = await offThenSaved((platform, log) => {
+            clients[0].setRoomOff.mockImplementation(async () => {
+              log.push('off');
+              throw new Error('Warmup network error: timeout');
+            });
+            return modeOf(platform, FIRST)._invokeSet(OFF);
+          });
+
+          expect(sent).toEqual(['resume', 'off']);
+          expect(outcomes).toMatchObject([TIMED_OUT, ACCEPTED, TIMED_OUT]);
+        });
+
+        test('shutdown() rejects it, sends nothing for it and leaves no timer', async () => {
+          const { sent, timers, outcomes } = await offThenSaved((platform) => platform.shutdown());
+
+          expect(sent).toEqual(['resume']);
+          expect(outcomes).toMatchObject([
+            { status: 'rejected', reason: { status: -70402 } }, ACCEPTED, ACCEPTED
+          ]);
+          expect(timers).toBe(0);
+          expect(jest.getTimerCount()).toBe(0);
+        });
+
+        test('a newer temperature replaces it, and both callers share the result', async () => {
+          const { sent, outcomes } = await offThenSaved((platform) => setpointOf(platform, FIRST)._invokeSet(23));
+
+          expect(sent).toEqual(['resume', 23]);
+          expect(outcomes).toEqual([ACCEPTED, ACCEPTED, ACCEPTED]);
+        });
+      });
+
+      test.each(ORDERS)('a second Off sent with a temperature (%s) answers it, not the first', async (order) => {
+        const platform = await launched();
+        await modeOf(platform, FIRST)._invokeSet(OFF);
+        await advance(100);
+        clients[0].setRoomOff.mockImplementation(async () => { throw new Error('Warmup network error: timeout'); });
+
+        const outcomes = Promise.allSettled(sendBoth(platform, order));
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+
+        const rejected = { status: 'rejected', reason: { status: -70408 } };
+        expect(await outcomes).toMatchObject([rejected, rejected]);
+        expect(clients[0].setRoomOff).toHaveBeenCalledTimes(2);
+        expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
       });
 
       test('shutdown leaves no timer from Off behind', async () => {

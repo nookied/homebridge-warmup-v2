@@ -191,11 +191,10 @@ function warmup4iePlatform(log, config = {}, api) {
   // Map<UUID, PlatformAccessory> — populated by configureAccessory at startup
   // (cached) and by discoverDevices (live). Both old + new entries live here.
   this.accessories = new Map();
-  // Map<UUID, Map<char-name, PendingDebounce>> — per-accessory debounce state.
-  this._debouncers = new Map();
-  // Map<PendingDebounce, UUID> — temperatures whose wait has ended but whose
-  // cloud call has not started. Off and shutdown() can still take them out.
-  this._queuedTemperatures = new Map();
+  // Map<UUID, UnsentTemperature[]> — every temperature HomeKit has handed over
+  // whose cloud call has not started, oldest first. Off, shutdown() and a newer
+  // temperature all look here. See handleTargetTemperatureSet.
+  this._unsentTemperatures = new Map();
   // Map<UUID, Promise> — tail of the serialized cloud-write chain for each
   // accessory. See enqueueAccessoryWrite: without it two writes for the same
   // room can be in flight simultaneously and land out of order.
@@ -205,7 +204,7 @@ function warmup4iePlatform(log, config = {}, api) {
   this._roomWrites = new Map();
   // Orders read requests against settled writes. A counter, not a clock.
   this._sequence = 0;
-  // Map<UUID, {off, cancelled, timer}> — rooms switched Off within the last
+  // Map<UUID, {off, timer}> — rooms switched Off within the last
   // SLIDER_DEBOUNCE_MS. See openOffWindow.
   this._offWindows = new Map();
   this._pollTimer = null;
@@ -322,7 +321,6 @@ warmup4iePlatform.prototype = {
         this.log.info('Removing stale accessory: %s', accessory.displayName);
         stale.push(accessory);
         this.accessories.delete(accUuid);
-        this._debouncers.delete(accUuid);
         this._writeChains.delete(accUuid);
         this._roomWrites.delete(accUuid);
       }
@@ -414,22 +412,11 @@ warmup4iePlatform.prototype = {
     clearTimeout(this._refreshTimer);
     this._refreshTimer = null;
     this._refreshDue = false;
-    // Cancel any pending debounce timers — they hold references to the
-    // accessory and would otherwise fire after Homebridge has shut down.
-    for (const perAcc of this._debouncers.values()) {
-      for (const pending of perAcc.values()) {
-        const timer = pending && typeof pending === 'object' ? pending.timer : pending;
-        if (timer) clearTimeout(timer);
-        if (pending && typeof pending.reject === 'function') {
-          pending.reject(notReadyError());
-        }
-      }
+    // Nothing unsent may go out after this, whether it is waiting on a timer or
+    // for its turn behind another write.
+    for (const accessoryUuid of [...this._unsentTemperatures.keys()]) {
+      takeUnsentTemperatures(this, accessoryUuid).forEach((entry) => entry.reject(notReadyError()));
     }
-    this._debouncers.clear();
-    // A queued temperature has not been sent either. Taking it out of the queue
-    // stops it being sent when its turn comes.
-    for (const pending of this._queuedTemperatures.keys()) pending.reject(notReadyError());
-    this._queuedTemperatures.clear();
     for (const offWindow of this._offWindows.values()) clearTimeout(offWindow.timer);
     this._offWindows.clear();
     this._writeChains.clear();
@@ -713,7 +700,7 @@ function pushRoomState(accessory, room) {
 
 // ---------------------------------------------------------------------------
 // Set handlers — closures bound at attach time so they have access to the
-// platform (for thermostats client + debouncer registry) and accessory.
+// platform (for thermostats client + unsent temperatures) and accessory.
 // ---------------------------------------------------------------------------
 
 async function handleTargetHeatingCoolingSet(platform, accessory, value) {
@@ -747,55 +734,90 @@ async function handleTargetHeatingCoolingSet(platform, accessory, value) {
   }
 }
 
+// A temperature is on the room's record from here until its cloud call starts,
+// Off drops it, or shutdown() rejects it. Whatever goes on after a wait first
+// checks that the entry is still there, at the stage it was left in:
+//
+//   'deciding'  arrived just after Off; about to be dropped or start its wait
+//   'waiting'   in the trailing-edge debounce; a newer value restarts it
+//   'queued'    wait over; behind another write to the room
+//
+// Only the newest entry can be at one of the first two stages.
 function handleTargetTemperatureSet(platform, accessory, value) {
   platform.log.debug('Set TargetTemperature for %s → %s°', accessory.displayName, value);
   if (!platform.thermostats) return Promise.reject(notReadyError());
 
-  const offWindow = platform._offWindows.get(accessory.UUID);
-  return offWindow
-    ? setTemperatureAfterOff(platform, accessory, value, offWindow)
-    : debounceTargetTemperature(platform, accessory, value);
-}
-
-// Trailing-edge debounce per accessory + characteristic.
-function debounceTargetTemperature(platform, accessory, value) {
-  const debouncers = getDebouncers(platform, accessory);
-  const existing = debouncers.get('targetTemp');
-  if (existing) {
-    clearTimeout(existing.timer);
-    existing.value = value;
-    existing.timer = setTimeout(() => flushTargetTemperatureSet(platform, accessory, debouncers, existing), SLIDER_DEBOUNCE_MS);
-    return existing.promise;
+  const newest = (platform._unsentTemperatures.get(accessory.UUID) || []).at(-1);
+  if (newest && newest.stage !== 'queued') {
+    newest.value = value;
+    if (newest.stage === 'waiting') startTemperatureWait(platform, accessory, newest);
+    return newest.promise;
   }
 
-  const pending = { value, timer: null, promise: null, resolve: null, reject: null };
-  pending.promise = new Promise((resolve, reject) => {
-    pending.resolve = resolve;
-    pending.reject = reject;
-  });
-  pending.timer = setTimeout(() => flushTargetTemperatureSet(platform, accessory, debouncers, pending), SLIDER_DEBOUNCE_MS);
-  debouncers.set('targetTemp', pending);
-  return pending.promise;
+  const entry = addUnsentTemperature(platform, accessory.UUID, value);
+  if (platform._offWindows.has(accessory.UUID)) {
+    decideTemperatureAfterOff(platform, accessory, entry);
+  } else {
+    startTemperatureWait(platform, accessory, entry);
+  }
+  return entry.promise;
 }
 
-async function flushTargetTemperatureSet(platform, accessory, debouncers, pending) {
-  if (debouncers.get('targetTemp') !== pending) return;
-  debouncers.delete('targetTemp');
-  platform._queuedTemperatures.set(pending, accessory.UUID);
-  let withdrawn = false;
+function addUnsentTemperature(platform, accessoryUuid, value) {
+  const entry = { value, stage: 'deciding', timer: null, promise: null, resolve: null, reject: null };
+  entry.promise = new Promise((resolve, reject) => {
+    entry.resolve = resolve;
+    entry.reject = reject;
+  });
+  const unsent = platform._unsentTemperatures.get(accessoryUuid);
+  if (unsent) unsent.push(entry);
+  else platform._unsentTemperatures.set(accessoryUuid, [entry]);
+  return entry;
+}
+
+function isUnsentAt(platform, accessoryUuid, entry, stage) {
+  const unsent = platform._unsentTemperatures.get(accessoryUuid);
+  return Boolean(unsent && unsent.includes(entry)) && entry.stage === stage;
+}
+
+function removeUnsentTemperature(platform, accessoryUuid, entry) {
+  const left = platform._unsentTemperatures.get(accessoryUuid).filter((other) => other !== entry);
+  if (left.length) platform._unsentTemperatures.set(accessoryUuid, left);
+  else platform._unsentTemperatures.delete(accessoryUuid);
+}
+
+// Takes every unsent temperature of the room off the record, oldest first. The
+// caller answers them.
+function takeUnsentTemperatures(platform, accessoryUuid) {
+  const unsent = platform._unsentTemperatures.get(accessoryUuid) || [];
+  platform._unsentTemperatures.delete(accessoryUuid);
+  unsent.forEach((entry) => clearTimeout(entry.timer));
+  return unsent;
+}
+
+function startTemperatureWait(platform, accessory, entry) {
+  entry.stage = 'waiting';
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => sendTemperature(platform, accessory, entry), SLIDER_DEBOUNCE_MS);
+}
+
+async function sendTemperature(platform, accessory, entry) {
+  if (!isUnsentAt(platform, accessory.UUID, entry, 'waiting')) return;
+  entry.stage = 'queued';
+  let started = false;
   try {
     await enqueueAccessoryWrite(platform, accessory, () => {
-      // No longer queued: Off or shutdown() took it and answers its callers.
-      // This must not wait for Off, which is queued behind it.
-      withdrawn = !platform._queuedTemperatures.delete(pending);
-      return withdrawn
-        ? undefined
-        : platform.thermostats.setTargetTemperature(accessory.context.roomId, pending.value);
+      // Off or shutdown() took it and answers its callers. This must not wait
+      // for Off, which is queued behind it.
+      if (!isUnsentAt(platform, accessory.UUID, entry, 'queued')) return undefined;
+      removeUnsentTemperature(platform, accessory.UUID, entry);
+      started = true;
+      return platform.thermostats.setTargetTemperature(accessory.context.roomId, entry.value);
     });
-    if (!withdrawn) pending.resolve();
+    if (started) entry.resolve();
   } catch (err) {
     platform.log.error('Set TargetTemperature for %s failed: %s', accessory.displayName, err.message);
-    pending.reject(asHapStatusError(err));
+    entry.reject(asHapStatusError(err));
   }
 }
 
@@ -814,56 +836,40 @@ function openOffWindow(platform, accessory, off) {
   if (previous) clearTimeout(previous.timer);
   platform._offWindows.set(key, {
     off,
-    cancelled: false,
     timer: setTimeout(() => platform._offWindows.delete(key), SLIDER_DEBOUNCE_MS)
   });
 
-  takeUnsentTemperatures(platform, key).forEach((pending) => {
-    dropTemperature(platform, accessory, pending.value, off).then(pending.resolve, pending.reject);
-  });
-}
-
-// Removes and returns the room's temperatures not yet sent, oldest first: those
-// queued behind another write, then one still in its debounce wait.
-function takeUnsentTemperatures(platform, accessoryUuid) {
-  const unsent = [];
-  for (const [pending, queuedFor] of platform._queuedTemperatures) {
-    if (queuedFor !== accessoryUuid) continue;
-    platform._queuedTemperatures.delete(pending);
-    unsent.push(pending);
-  }
-  const debouncers = platform._debouncers.get(accessoryUuid);
-  const waiting = debouncers && debouncers.get('targetTemp');
-  if (waiting) {
-    clearTimeout(waiting.timer);
-    debouncers.delete('targetTemp');
-    unsent.push(waiting);
-  }
-  return unsent;
+  takeUnsentTemperatures(platform, key).forEach((entry) => dropTemperature(platform, accessory, entry, off));
 }
 
 // Heat or Auto ends the window: a temperature sent with either one is wanted.
 function cancelOffWindow(platform, accessory) {
   const offWindow = platform._offWindows.get(accessory.UUID);
   if (!offWindow) return;
-  offWindow.cancelled = true;
   clearTimeout(offWindow.timer);
   platform._offWindows.delete(accessory.UUID);
 }
 
-async function setTemperatureAfterOff(platform, accessory, value, offWindow) {
+async function decideTemperatureAfterOff(platform, accessory, entry) {
   // HAP-NodeJS starts every handler of one request before any of them goes on,
   // so a Heat or Auto sent with this temperature has ended the window by now,
   // even when it is listed second.
   await null;
-  if (offWindow.cancelled) return debounceTargetTemperature(platform, accessory, value);
-  return dropTemperature(platform, accessory, value, offWindow.off);
+  if (!isUnsentAt(platform, accessory.UUID, entry, 'deciding')) return;
+  const offWindow = platform._offWindows.get(accessory.UUID);
+  if (!offWindow) {
+    startTemperatureWait(platform, accessory, entry);
+    return;
+  }
+  removeUnsentTemperature(platform, accessory.UUID, entry);
+  dropTemperature(platform, accessory, entry, offWindow.off);
 }
 
-// A dropped temperature is never sent. Its callers get the result of Off.
-function dropTemperature(platform, accessory, value, off) {
-  platform.log.debug('Dropped TargetTemperature for %s → %s°: Off wins', accessory.displayName, value);
-  return off.then(() => {}, (err) => { throw asHapStatusError(err); });
+// For an entry already off the record: it is never sent, and its callers get the
+// result of Off.
+function dropTemperature(platform, accessory, entry, off) {
+  platform.log.debug('Dropped TargetTemperature for %s → %s°: Off wins', accessory.displayName, entry.value);
+  off.then(() => entry.resolve(), (err) => entry.reject(asHapStatusError(err)));
 }
 
 async function handleChildLockSet(platform, accessory, value) {
@@ -911,8 +917,8 @@ function roomSetChanged(platform, rooms) {
 
 // Serialize the cloud writes belonging to one accessory.
 //
-// Two writes for the same room can otherwise be in flight at once — the
-// debounce entry is deleted before its request is awaited, so a second slider
+// Two writes for the same room can otherwise be in flight at once — a
+// temperature is off the record once its request starts, so a second slider
 // adjustment made during the first round trip starts a second request, and a
 // mode tap can race a slider drag freely. If the responses arrive out of
 // order the device obeys the older one, the next poll reads that back, and
@@ -971,12 +977,10 @@ function refreshAfterWrite(platform) {
   platform.readAndPush();
 }
 
-// A temperature inside its debounce wait counts: it was asked for and has not
-// been sent.
+// An unsent temperature counts: it was asked for and may still be sent.
 function hasPendingWrite(platform, accessoryUuid) {
   const writes = platform._roomWrites.get(accessoryUuid);
-  const debouncers = platform._debouncers.get(accessoryUuid);
-  return Boolean((writes && writes.pending > 0) || (debouncers && debouncers.has('targetTemp')));
+  return Boolean(writes && writes.pending > 0) || platform._unsentTemperatures.has(accessoryUuid);
 }
 
 // Too old to show: a write to the room is waiting or running, or one settled
@@ -984,15 +988,6 @@ function hasPendingWrite(platform, accessoryUuid) {
 function isStaleReading(platform, accessoryUuid, requestedAt) {
   const writes = platform._roomWrites.get(accessoryUuid);
   return hasPendingWrite(platform, accessoryUuid) || Boolean(writes && writes.settledAt > requestedAt);
-}
-
-function getDebouncers(platform, accessory) {
-  let perAcc = platform._debouncers.get(accessory.UUID);
-  if (!perAcc) {
-    perAcc = new Map();
-    platform._debouncers.set(accessory.UUID, perAcc);
-  }
-  return perAcc;
 }
 
 // Map a Warmup error to an HAP status code. Coarse but better than the
@@ -1102,7 +1097,6 @@ function removeStaleLocationAccessories(platform, currentLocId, enabledSpecs) {
     );
     stale.push(accessory);
     platform.accessories.delete(accUuid);
-    platform._debouncers.delete(accUuid);
     platform._writeChains.delete(accUuid);
   }
 
