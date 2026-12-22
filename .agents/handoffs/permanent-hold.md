@@ -711,6 +711,8 @@ By a fresh Claude Opus session that did not build them. Blocked twice (a restore
 
 By a fresh Claude Opus session that did not build it: **accepted**, no faults, no mends. Publish commands were run with `--dry-run` only and without credentials; the two expressions and the release action were checked from their sources.
 
+**Security read** (lead engineer, `930cc1d`): accepted, no findings, nothing to mend before a push. Checked against the brief and npm's own source; publish commands with `--dry-run` only. It adds that a stable version with a hyphen in its build metadata would go out on `beta` and use up that number (`npm version major` never makes one), and it opened queue row 17.
+
 **Still owed:** only the first beta tag proves the workflow on GitHub. After it, `beta` holds the beta, `latest` is unchanged and the release says "Pre-release".
 
 **Notes:** every version with a hyphen goes to `beta`, release candidates included. The `beta` channel stays on the last beta after the final release, which moves only `latest` (queue row 10).
