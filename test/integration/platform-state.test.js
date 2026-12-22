@@ -188,6 +188,7 @@ describe('warmup4ie dynamic platform', () => {
         this.setRoomAuto = jest.fn(async () => {});
         this.setRoomOff = jest.fn(async () => {});
         this.setTargetTemperature = jest.fn(async () => {});
+        this.setRoomFixed = jest.fn(async () => {});
         // Location-wide mode mutations (M6 batch 4)
         this.setLocationFrost = jest.fn(async () => {});
         this.clearLocationFrost = jest.fn(async () => {});
@@ -431,7 +432,7 @@ describe('warmup4ie dynamic platform', () => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
 
     const platform = new PlatformCtor(
-      fakeLog(), { username: 'one@example.com', password: 'p' }, api
+      fakeLog(), { username: 'one@example.com', password: 'p', holdMode: 'timed' }, api
     );
     api.emit('didFinishLaunching');
     await Promise.resolve();
@@ -1009,7 +1010,7 @@ describe('warmup4ie dynamic platform', () => {
 
   test('writes for one accessory are serialized, so the last one wins', async () => {
     const platform = new PlatformCtor(
-      fakeLog(), { username: 'one@example.com', password: 'p' }, api
+      fakeLog(), { username: 'one@example.com', password: 'p', holdMode: 'timed' }, api
     );
     api.emit('didFinishLaunching');
     await Promise.resolve();
@@ -1389,9 +1390,13 @@ describe('warmup4ie dynamic platform', () => {
     const flush = () => advance(0);
     const tick = (platform) => advance(platform.refresh * 1000);
 
-    async function launched() {
+    // The hold mode the next platform is configured with; unset means the default.
+    let holdMode;
+    beforeEach(() => { holdMode = undefined; });
+
+    async function launched(log = fakeLog()) {
       const platform = new PlatformCtor(
-        fakeLog(), { username: 'one@example.com', password: 'p' }, api
+        log, { username: 'one@example.com', password: 'p', holdMode }, api
       );
       api.emit('didFinishLaunching');
       await flush();
@@ -1576,6 +1581,7 @@ describe('warmup4ie dynamic platform', () => {
     });
 
     test('a reading that arrives while a change is waiting or being sent is ignored', async () => {
+      holdMode = 'timed';
       const platform = await launched();
       const accessory = accessoryFor(platform, FIRST);
       const setpoint = setpointOf(platform, FIRST);
@@ -1827,6 +1833,9 @@ describe('warmup4ie dynamic platform', () => {
       const HEAT = 1;
       const AUTO = 3;
       const ORDERS = ['mode first', 'temperature first'];
+
+      // 3.x behaviour. The permanent-mode versions are under 'permanent hold'.
+      beforeEach(() => { holdMode = 'timed'; });
 
       // The two writes of one request. HAP-NodeJS starts every handler of a
       // request before any of them goes on.
@@ -2181,6 +2190,1070 @@ describe('warmup4ie dynamic platform', () => {
           expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
           expect(unsettled(platform)).toBe(0);
           expect(jest.getTimerCount()).toBe(0);
+        });
+      });
+    });
+
+    // `holdMode: "permanent"`, the default: a temperature stays until Auto, Off
+    // or another temperature. Every platform here is launched without a
+    // `holdMode` unless a test names one.
+    describe('permanent hold', () => {
+      const OFF = 0;
+      const HEAT = 1;
+      const AUTO = 3;
+      const ORDERS = ['mode first', 'temperature first'];
+      const ACCEPTED = { status: 'fulfilled', value: undefined };
+      const TIMED_OUT = { status: 'rejected', reason: { status: -70408 } };
+      const timeout = async () => { throw new Error('Warmup network error: timeout'); };
+
+      // Every change sent to Warmup from now on, in order.
+      function recordWrites(client = clients[0]) {
+        const sent = [];
+        const note = (what, roomId) => sent.push(roomId === FIRST ? what : `${what} in ${roomId}`);
+        client.setRoomOff.mockImplementation(async (roomId) => { note('off', roomId); });
+        client.setRoomAuto.mockImplementation(async (roomId) => { note('schedule', roomId); });
+        client.setRoomFixed.mockImplementation(async (roomId, value) => { note(`hold ${value}`, roomId); });
+        client.setTargetTemperature.mockImplementation(async (roomId, value) => { note(`override ${value}`, roomId); });
+        return sent;
+      }
+
+      // Warmup reports this for the first room from now on, and a poll shows it.
+      async function nowReports(platform, overrides) {
+        reports(FIRST, { comfortTemp: 200, ...overrides });
+        await tick(platform);
+      }
+
+      const choose = (platform, mode, roomId = FIRST) => modeOf(platform, roomId)._invokeSet(mode);
+      const set = (platform, value, roomId = FIRST) => setpointOf(platform, roomId)._invokeSet(value);
+      // Past a temperature's 300 ms wait.
+      const settle = () => advance(SLIDER_DEBOUNCE_MS * 2);
+
+      // The two writes of one request. HAP-NodeJS starts every handler of a
+      // request before any of them goes on.
+      function both(platform, order, mode, temperature) {
+        const modeWrite = () => choose(platform, mode);
+        const temperatureWrite = () => set(platform, temperature);
+        return order === 'mode first'
+          ? [modeWrite(), temperatureWrite()]
+          : [temperatureWrite(), modeWrite()];
+      }
+
+      // Holds a child-lock change open, so that later changes to the room wait
+      // their turn. It is not a mode, so it drops nothing.
+      function holdChildLock(platform, roomId = FIRST) {
+        let release;
+        clients[0].setRoomChildLock.mockImplementationOnce(
+          () => new Promise((resolve) => { release = resolve; })
+        );
+        const done = accessoryFor(platform, roomId)
+          .getService(api.hap.Service.LockMechanism)
+          .getCharacteristic(api.hap.Characteristic.LockTargetState)
+          ._invokeSet(1);
+        return { done, release: () => release() };
+      }
+
+      async function launchedOn(overrides) {
+        const platform = await launched();
+        await nowReports(platform, overrides);
+        return platform;
+      }
+
+      test.each(['schedule', 'override', 'fixed'])(
+        'a temperature on a room in %s mode is one hold, and no override',
+        async (runMode) => {
+          const platform = await launchedOn({ runMode, overrideTemp: 240 });
+          const sent = recordWrites();
+
+          const written = set(platform, 22);
+          await settle();
+          await written;
+
+          expect(sent).toEqual(['hold 22']);
+        }
+      );
+
+      test.each(
+        ORDERS.flatMap((order) => ['schedule', 'override', 'fixed', 'off'].map((runMode) => ({ order, runMode })))
+      )('Heat with a temperature ($order, room in $runMode mode) is one write, a hold', async ({ order, runMode }) => {
+        const platform = await launchedOn({ runMode });
+        const sent = recordWrites();
+
+        const written = Promise.all(both(platform, order, HEAT, 22));
+        await flush();
+        expect(sent).toEqual(['hold 22']);              // Heat was not held back
+        await settle();
+
+        await expect(written).resolves.toEqual([undefined, undefined]);
+        expect(sent).toEqual(['hold 22']);
+      });
+
+      test.each(ORDERS)('a rejected Heat with a temperature (%s) rejects both callers', async (order) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        clients[0].setRoomFixed.mockImplementation(timeout);
+
+        const outcomes = Promise.allSettled(both(platform, order, HEAT, 22));
+        await settle();
+
+        expect(await outcomes).toMatchObject([TIMED_OUT, TIMED_OUT]);
+        expect(clients[0].setRoomFixed).toHaveBeenCalledTimes(1);
+      });
+
+      test.each([
+        { state: 'still in its 300 ms wait', wait: 100 },
+        { state: 'queued behind a slow change', wait: SLIDER_DEBOUNCE_MS * 2 }
+      ])('a temperature $state when Heat arrives goes out with it, as one hold', async ({ wait }) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const blocker = holdChildLock(platform);
+
+        const temperature = set(platform, 22);
+        await advance(wait);
+        const heat = choose(platform, HEAT);
+        await flush();
+        blocker.release();
+        await settle();
+
+        await expect(Promise.all([blocker.done, temperature, heat])).resolves.toBeDefined();
+        expect(sent).toEqual(['hold 22']);
+      });
+
+      test.each(ORDERS)('a newer temperature sent with Heat (%s) replaces one still waiting', async (order) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+
+        const older = set(platform, 19);
+        await advance(100);
+        const written = Promise.all([older, ...both(platform, order, HEAT, 22)]);
+        await settle();
+
+        await expect(written).resolves.toEqual([undefined, undefined, undefined]);
+        expect(sent).toEqual(['hold 22']);
+      });
+
+      test('a temperature that comes after Heat was handed over is a change of its own', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const blocker = holdChildLock(platform);
+
+        const heat = choose(platform, HEAT);
+        await flush();
+        const temperature = set(platform, 22);
+        await settle();
+        blocker.release();
+        await Promise.all([blocker.done, heat, temperature]);
+
+        expect(sent).toEqual(['hold 20', 'hold 22']);
+      });
+
+      test.each(
+        ORDERS.flatMap((order) => ['schedule', 'fixed', 'off'].map((runMode) => ({ order, runMode })))
+      )('Auto with a temperature ($order, room in $runMode mode) is the schedule alone', async ({ order, runMode }) => {
+        const platform = await launchedOn({ runMode });
+        const sent = recordWrites();
+
+        const written = Promise.all(both(platform, order, AUTO, 22));
+        await settle();
+
+        await expect(written).resolves.toEqual([undefined, undefined]);
+        expect(sent).toEqual(['schedule']);
+      });
+
+      test.each(ORDERS)('a rejected Auto (%s) rejects both callers and sends no temperature', async (order) => {
+        const platform = await launchedOn({ runMode: 'fixed' });
+        clients[0].setRoomAuto.mockImplementation(timeout);
+
+        const outcomes = Promise.allSettled(both(platform, order, AUTO, 22));
+        await settle();
+
+        expect(await outcomes).toMatchObject([TIMED_OUT, TIMED_OUT]);
+        expect(clients[0].setRoomFixed).not.toHaveBeenCalled();
+        expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+      });
+
+      test('Auto drops a temperature still waiting', async () => {
+        const platform = await launchedOn({ runMode: 'fixed' });
+        const sent = recordWrites();
+
+        const temperature = set(platform, 22);
+        await advance(100);
+        const auto = choose(platform, AUTO);
+        await settle();
+
+        await expect(Promise.all([temperature, auto])).resolves.toEqual([undefined, undefined]);
+        expect(sent).toEqual(['schedule']);
+      });
+
+      test.each([
+        { after: SLIDER_DEBOUNCE_MS - 1, result: 'is dropped', expected: ['schedule'] },
+        { after: 400, result: 'is held', expected: ['schedule', 'hold 22'] }
+      ])('a temperature $after ms after Auto $result', async ({ after, expected }) => {
+        const platform = await launchedOn({ runMode: 'fixed' });
+        const sent = recordWrites();
+
+        await choose(platform, AUTO);
+        await advance(after);
+        const temperature = set(platform, 22);
+        await settle();
+        await temperature;
+
+        expect(sent).toEqual(expected);
+      });
+
+      test.each(['off', 'holiday', 'anti_frost'])(
+        'a temperature alone in a room in %s mode is kept for the next Heat, and nothing is sent',
+        async (runMode) => {
+          const platform = await launchedOn({ runMode, targetTemp: 0 });
+          const sent = recordWrites();
+          const setpoint = setpointOf(platform, FIRST);
+          clients[0].getStatus.mockClear();
+          setpoint.updateValue.mockClear();
+
+          const written = set(platform, 22);
+          await settle();
+          await expect(written).resolves.toBeUndefined();
+          expect(sent).toEqual([]);
+
+          // HomeKit holds the number it wrote until the room is read back.
+          await advance(REFRESH_AFTER_WRITE_MS);
+          expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+          expect(setpoint.updateValue).toHaveBeenLastCalledWith(5);
+
+          await choose(platform, HEAT);
+          expect(sent).toEqual(['hold 22']);
+        }
+      );
+
+      test('the kept temperature is in the saved context, so a restart keeps it', async () => {
+        const platform = await launchedOn({ runMode: 'off', targetTemp: 0 });
+        const written = set(platform, 22);
+        await settle();
+        await written;
+        const accessory = accessoryFor(platform, FIRST);
+        const saved = JSON.parse(JSON.stringify(accessory.context));
+        platform.shutdown();
+
+        const again = new PlatformCtor(fakeLog(), { username: 'one@example.com', password: 'p' }, api);
+        const cached = new FakePlatformAccessory('Room', accessory.UUID);
+        cached.context = saved;
+        again.configureAccessory(cached);
+        again.discoverDevices();
+        await flush();
+        cached.context.room = room(FIRST, 'Room', { runMode: 'off', comfortTemp: 200 });
+        const sent = recordWrites(clients[1]);
+
+        await choose(again, HEAT);
+
+        expect(sent).toEqual(['hold 22']);
+      });
+
+      test.each([
+        { outcome: 'accepted', end: (off) => off.resolve(), expected: [] },
+        { outcome: 'refused', end: (off) => off.reject(new Error('Warmup HTTP 500')), expected: ['hold 22'] }
+      ])('a temperature 400 ms after an Off still on its way, which is then $outcome', async ({ outcome, end, expected }) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const off = {};
+        clients[0].setRoomOff.mockImplementationOnce(
+          () => new Promise((resolve, reject) => Object.assign(off, { resolve, reject }))
+        );
+
+        const turnedOff = choose(platform, OFF).then(() => 'accepted', () => 'refused');
+        await advance(400);
+        const temperature = set(platform, 22);
+        await settle();
+        expect(sent).toEqual([]);                       // waits its turn
+        end(off);
+
+        await expect(turnedOff).resolves.toBe(outcome);
+        await expect(temperature).resolves.toBeUndefined();
+        expect(sent).toEqual(expected);
+      });
+
+      test.each([
+        { chosen: 'permanent', expected: ['hold 22'] },
+        { chosen: 'timed', expected: ['override 22'] }
+      ])('$chosen: a temperature, then Heat 0.5 s later, sends nothing more', async ({ chosen, expected }) => {
+        holdMode = chosen;
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+
+        const temperature = set(platform, 22);
+        await advance(500);
+        await Promise.all([temperature, choose(platform, HEAT)]);
+        await settle();
+
+        expect(sent).toEqual(expected);
+      });
+
+      test.each([
+        { chosen: 'permanent', method: 'setRoomFixed' },
+        { chosen: 'timed', method: 'setTargetTemperature' }
+      ])('$chosen: Heat while the temperature is on its way waits, and sends nothing', async ({ chosen, method }) => {
+        holdMode = chosen;
+        const platform = await launchedOn({ runMode: 'schedule' });
+        let release;
+        clients[0][method].mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+
+        const temperature = set(platform, 22);
+        await settle();
+        const heat = choose(platform, HEAT);
+        await flush();
+        expect(clients[0].setRoomAuto).not.toHaveBeenCalled();
+        release();
+        await Promise.all([temperature, heat]);
+        await settle();
+
+        expect(clients[0].setRoomAuto).not.toHaveBeenCalled();
+        expect(clients[0][method]).toHaveBeenCalledTimes(1);
+      });
+
+      test.each(ORDERS)('timed: Heat with a temperature (%s) still sends what 3.x sends', async (order) => {
+        holdMode = 'timed';
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+
+        const written = Promise.all(both(platform, order, HEAT, 22));
+        await settle();
+        await written;
+
+        expect(sent).toEqual(['schedule', 'override 22']);
+      });
+
+      test('a reading that is not stale replaces what the plugin last sent', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const written = set(platform, 22);
+        await settle();
+        await written;
+
+        await nowReports(platform, { runMode: 'schedule' });   // released in the app
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 22', 'hold 22']);
+      });
+
+      test('a rejected write leaves what the room was doing as it was, and keeps nothing', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        clients[0].setRoomFixed.mockImplementationOnce(timeout);
+
+        const outcome = set(platform, 22).then(() => 'accepted', (err) => err.status);
+        await settle();
+        await expect(outcome).resolves.toBe(-70408);
+        await choose(platform, HEAT);                   // still on its schedule
+
+        expect(sent).toEqual(['hold 20']);
+      });
+
+      test.each([
+        { chosen: 'permanent', then: 'hold 20' },
+        { chosen: 'timed', then: 'schedule' }
+      ])('$chosen: a room on an override, Off, then Heat 0.5 s later sends $then', async ({ chosen, then }) => {
+        holdMode = chosen;
+        const platform = await launchedOn({ runMode: 'override', overrideTemp: 240 });
+        const sent = recordWrites();
+
+        await choose(platform, OFF);
+        await advance(500);
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['off', then]);
+      });
+
+      test('Off, then Heat, goes back to the temperature chosen before', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const written = set(platform, 22);
+        await settle();
+        await written;
+        await nowReports(platform, { runMode: 'override', overrideTemp: 240 });
+
+        await choose(platform, OFF);
+        await advance(500);
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 22', 'off', 'hold 22']);
+      });
+
+      test('a held room, Auto, then Heat 0.5 s later, is held again', async () => {
+        const platform = await launchedOn({ runMode: 'fixed', targetTemp: 210 });
+        const sent = recordWrites();
+        await choose(platform, AUTO);
+        await advance(500);
+        await choose(platform, HEAT);
+        expect(sent).toEqual(['schedule', 'hold 21']);
+      });
+
+      test.each(['schedule', 'off', 'holiday', 'anti_frost'])(
+        'Heat with nothing chosen holds the comfort temperature (%s)',
+        async (runMode) => {
+          const platform = await launchedOn({ runMode });
+          const sent = recordWrites();
+
+          await choose(platform, HEAT);
+
+          expect(sent).toEqual(['hold 20']);
+          expect(platform.log.warn).not.toHaveBeenCalled();
+        }
+      );
+
+      test.each([
+        { what: 'missing', fields: { comfortTemp: undefined } },
+        { what: 'empty', fields: { comfortTemp: null } },
+        { what: 'below the range', fields: { comfortTemp: 0 } },
+        { what: 'above the range', fields: { comfortTemp: 310 } },
+        { what: 'missing, with no thermostat paired', fields: { comfortTemp: null, hasThermostat: false } }
+      ])('with the comfort temperature $what, Heat resumes the schedule and says why', async ({ fields }) => {
+        const platform = await launchedOn({ runMode: 'off', ...fields });
+        const sent = recordWrites();
+
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['schedule']);
+        expect(platform.log.warn).toHaveBeenCalledWith(
+          expect.stringContaining('resuming the schedule'), expect.any(String)
+        );
+      });
+
+      test('Heat on a running override holds its temperature, even with an older one kept', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const written = set(platform, 22);
+        await settle();
+        await written;
+        await nowReports(platform, { runMode: 'override', overrideTemp: 240 });
+
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 22', 'hold 24']);
+      });
+
+      test.each([
+        { runMode: 'schedule', overrideTemp: 240 },
+        { runMode: 'off', overrideTemp: 240 },
+        { runMode: 'override', overrideTemp: 0 },
+        { runMode: 'override', overrideTemp: 400 }
+      ])('an override temperature of $overrideTemp in $runMode mode is not used', async (fields) => {
+        const platform = await launchedOn(fields);
+        const sent = recordWrites();
+
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 20']);
+      });
+
+      test('a kept temperature outside a narrower range is not used', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const written = set(platform, 22);
+        await settle();
+        await written;
+        await nowReports(platform, { runMode: 'off', maxTemp: 210 });
+
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 22', 'hold 20']);
+      });
+
+      test('the minimum, sent alone to an Off room, is neither sent nor kept', async () => {
+        const platform = await launchedOn({ runMode: 'off', targetTemp: 0 });
+        const sent = recordWrites();
+
+        const written = set(platform, 5);
+        await settle();
+        await written;
+        expect(sent).toEqual([]);
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 20']);
+      });
+
+      test('the minimum sent alone does not replace an earlier choice', async () => {
+        const platform = await launchedOn({ runMode: 'off', targetTemp: 0 });
+        const sent = recordWrites();
+
+        const chosen = set(platform, 22);
+        await settle();
+        const echoed = set(platform, 5);
+        await settle();
+        await Promise.all([chosen, echoed]);
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 22']);
+      });
+
+      test.each(ORDERS)('the minimum with Heat in an Off room (%s) counts as Heat alone', async (order) => {
+        const platform = await launchedOn({ runMode: 'off', targetTemp: 0 });
+        const sent = recordWrites();
+
+        const written = Promise.all(both(platform, order, HEAT, 5));
+        await settle();
+
+        await expect(written).resolves.toEqual([undefined, undefined]);
+        expect(sent).toEqual(['hold 20']);
+      });
+
+      test('in a room that is not Off, the minimum is a choice like any other', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+
+        const written = set(platform, 5);
+        await settle();
+        await written;
+
+        expect(sent).toEqual(['hold 5']);
+      });
+
+      // Permanent twins of tests that now run in `timed` mode, or that only
+      // say the override method was not called.
+      test('a slider drag sends one hold, of the latest value, and answers every caller', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+
+        const first = set(platform, 20);
+        await advance(100);
+        const second = set(platform, 21.5);
+        await settle();
+
+        await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
+        expect(sent).toEqual(['hold 21.5']);
+      });
+
+      test('holds for one room are serialized, so the last one wins', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const landed = [];
+        let call = 0;
+        clients[0].setRoomFixed.mockImplementation((roomId, value) => {
+          const delay = call++ === 0 ? 400 : 0;
+          return new Promise((resolve) => setTimeout(() => { landed.push(value); resolve(); }, delay));
+        });
+
+        const first = set(platform, 20);
+        await advance(320);
+        const second = set(platform, 22);
+        await advance(1000);
+        await Promise.all([first, second]);
+
+        expect(landed).toEqual([20, 22]);
+      });
+
+      test('a reading that arrives while a hold is waiting or being sent is ignored', async () => {
+        const platform = await launched();
+        const accessory = accessoryFor(platform, FIRST);
+        const setpoint = setpointOf(platform, FIRST);
+        const shown = accessory.context.room;
+        let release;
+        clients[0].setRoomFixed.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+        reports(FIRST, { targetTemp: 190 });
+
+        await advance(platform.refresh * 1000 - 100);
+        setpoint.updateValue.mockClear();
+        const write = set(platform, 22);
+        await advance(100);                             // a poll, inside the wait
+        expect(accessory.context.room).toBe(shown);
+        await tick(platform);                           // and one during the request
+        expect(clients[0].setRoomFixed).toHaveBeenCalledTimes(1);
+        expect(setpoint.updateValue).not.toHaveBeenCalled();
+        expect(accessory.context.room).toBe(shown);
+
+        release();
+        await write;
+        await advance(REFRESH_AFTER_WRITE_MS);
+        expect(setpoint.updateValue).toHaveBeenLastCalledWith(19);
+      });
+
+      test('shutdown() rejects a temperature still in its wait, and nothing is sent', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const outcome = set(platform, 21).then(() => 'answered', (err) => err.status);
+        await advance(100);
+
+        platform.shutdown();
+        await settle();
+
+        await expect(outcome).resolves.toBe(-70402);
+        expect(sent).toEqual([]);
+      });
+
+      test('timed: a Heat that sends nothing still lets a temperature just after Off through', async () => {
+        holdMode = 'timed';
+        const platform = await launchedOn({ runMode: 'override' });
+        const sent = recordWrites();
+        clients[0].setRoomOff.mockImplementation(timeout);
+
+        const off = choose(platform, OFF).catch((err) => err.status);
+        await flush();                                  // refused, so still on its override
+        const written = Promise.all(both(platform, 'temperature first', HEAT, 22));
+        await settle();
+
+        await expect(off).resolves.toBe(-70408);
+        await written;
+        expect(sent).toEqual(['override 22']);
+      });
+
+      test('Auto drops a temperature queued behind a slow change', async () => {
+        const platform = await launchedOn({ runMode: 'fixed' });
+        const sent = recordWrites();
+        const blocker = holdChildLock(platform);
+
+        const temperature = set(platform, 21);
+        await settle();
+        const auto = choose(platform, AUTO);
+        await flush();
+        blocker.release();
+        await settle();
+
+        await expect(Promise.all([blocker.done, temperature, auto])).resolves.toBeDefined();
+        expect(sent).toEqual(['schedule']);
+      });
+
+      test('shutdown() while Heat with 21° is queued: that hold is sent, and no other temperature', async () => {
+        const platform = await launched();
+        addSecondRoom(platform);
+        await nowReports(platform, { runMode: 'schedule' });
+        const sent = recordWrites();
+        const first = holdChildLock(platform);
+        const second = holdChildLock(platform, SECOND);
+
+        const withHeat = Promise.all(both(platform, 'mode first', HEAT, 21));
+        const alone = set(platform, 23, SECOND).then(() => 'sent', (err) => err.status);
+        await settle();
+        platform.shutdown();
+        first.release();
+        second.release();
+
+        await expect(withHeat).resolves.toEqual([undefined, undefined]);
+        await expect(alone).resolves.toBe(-70402);
+        await flush();
+        expect(sent).toEqual(['hold 21']);
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      test.each(ORDERS)(
+        'shutdown() in the same tick as Heat with a temperature (%s) sends that one, not an older one',
+        async (order) => {
+          const platform = await launchedOn({ runMode: 'schedule' });
+          const sent = recordWrites();
+          const blocker = holdChildLock(platform);
+          const older = set(platform, 19);
+          await advance(100);
+
+          const written = Promise.all([older, ...both(platform, order, HEAT, 21)]);
+          platform.shutdown();
+          await flush();
+          blocker.release();
+
+          await expect(written).resolves.toEqual([undefined, undefined, undefined]);
+          await flush();
+          expect(sent).toEqual(['hold 21']);
+        }
+      );
+
+      test('Off, Auto and Heat already queued are still sent after shutdown()', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const blocker = holdChildLock(platform);
+
+        const written = Promise.all([choose(platform, OFF), choose(platform, AUTO), choose(platform, HEAT)]);
+        await flush();
+        platform.shutdown();
+        blocker.release();
+        await written;
+
+        expect(sent).toEqual(['off', 'schedule', 'hold 20']);
+      });
+
+      test('a reading with the old target just after a hold does not replace the kept temperature', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const written = set(platform, 22);
+        await settle();
+        await written;
+
+        reports(FIRST, { runMode: 'fixed', targetTemp: 190, comfortTemp: 200 });
+        await advance(REFRESH_AFTER_WRITE_MS);          // the first read-back
+        await choose(platform, OFF);
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 22', 'off', 'hold 22']);
+      });
+
+      test('a hold made in the Warmup app replaces it at a later reading', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const written = set(platform, 22);
+        await settle();
+        await written;
+
+        await nowReports(platform, { runMode: 'fixed', targetTemp: 230 });
+        await choose(platform, OFF);
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 22', 'off', 'hold 23']);
+      });
+
+      test.each([
+        { since: SECOND_REFRESH_AFTER_WRITE_MS - 1, result: 'is not kept', holds: 22 },
+        { since: SECOND_REFRESH_AFTER_WRITE_MS, result: 'is kept', holds: 23 }
+      ])('a hold read $since ms after a write $result', async ({ since, holds }) => {
+        const platform = await launchedOn({ runMode: 'schedule', comfortTemp: 220 });
+        const sent = recordWrites();
+
+        await advance(platform.refresh * 1000 - since);
+        await choose(platform, HEAT);                   // holds 22°, and keeps it
+        reports(FIRST, { runMode: 'fixed', targetTemp: 230, comfortTemp: 220 });
+        await advance(since);                           // the interval poll
+        await nowReports(platform, { runMode: 'schedule', comfortTemp: 220 });
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['hold 22', `hold ${holds}`]);
+      });
+
+      test('a hold already in place at startup counts as chosen', async () => {
+        MockWarmup4IE.mockImplementationOnce(function (options, callback) {
+          const rooms = [room(FIRST, 'Held', { runMode: 'fixed', targetTemp: 230, comfortTemp: 200 })];
+          this.room = [];
+          this.getStatus = jest.fn(async () => rooms);
+          ['setRoomOff', 'setRoomAuto', 'setRoomFixed', 'setTargetTemperature']
+            .forEach((method) => { this[method] = jest.fn(async () => {}); });
+          clients.push(this);
+          queueMicrotask(() => callback(null, rooms));
+        });
+        const platform = await launched();
+        const sent = recordWrites();
+
+        await choose(platform, OFF);
+        await choose(platform, HEAT);
+
+        expect(sent).toEqual(['off', 'hold 23']);
+      });
+
+      test('a held room shows no time remaining', async () => {
+        const platform = await launched();
+        const remaining = thermostat(platform, FIRST, 'RemainingDuration');
+        remaining.updateValue.mockClear();
+
+        await nowReports(platform, { runMode: 'fixed', overrideDur: 0 });
+
+        expect(remaining.updateValue).toHaveBeenLastCalledWith(0);
+      });
+
+      test.each([
+        { value: undefined, mode: 'permanent', warnings: 0 },
+        { value: null, mode: 'permanent', warnings: 0 },
+        { value: '', mode: 'permanent', warnings: 0 },
+        { value: '  ', mode: 'permanent', warnings: 0 },
+        { value: 'permanent', mode: 'permanent', warnings: 0 },
+        { value: ' PERMANENT ', mode: 'permanent', warnings: 0 },
+        { value: 'timed', mode: 'timed', warnings: 0 },
+        { value: ' Timed ', mode: 'timed', warnings: 0 },
+        { value: 'permanant', mode: 'permanent', warnings: 1 },
+        { value: true, mode: 'permanent', warnings: 1 },
+        { value: 0, mode: 'permanent', warnings: 1 },
+        { value: ['timed'], mode: 'permanent', warnings: 1 }
+      ])('holdMode $value is read as $mode, and said once', async ({ value, mode, warnings }) => {
+        holdMode = value;
+        const platform = await launched();
+        const { log } = platform;
+        await nowReports(platform, { runMode: 'schedule' });
+        const sent = recordWrites();
+
+        const written = set(platform, 22);
+        await settle();
+        await written;
+        await tick(platform);
+
+        expect(sent).toEqual([mode === 'timed' ? 'override 22' : 'hold 22']);
+        const said = (level) => log[level].mock.calls
+          .map((args) => args.join(' '))
+          .filter((line) => line.includes('holdMode'));
+        expect(said('warn')).toHaveLength(warnings);
+        expect(said('warn').filter((line) => /"permanent".*"timed"/.test(line))).toHaveLength(warnings);
+        expect(said('info')).toHaveLength(1);
+        expect(said('info')[0]).toContain(`holdMode "${mode}"`);
+      });
+
+      // Off wins, as in the timed group, but with a hold as what is not sent.
+      test.each(ORDERS)('Off with a temperature (%s) sends Off alone and keeps nothing', async (order) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+
+        const written = Promise.all(both(platform, order, OFF, 21));
+        await flush();
+        expect(sent).toEqual(['off']);                  // not held back
+        await settle();
+        await expect(written).resolves.toEqual([undefined, undefined]);
+        expect(sent).toEqual(['off']);
+
+        await choose(platform, HEAT);
+        expect(sent).toEqual(['off', 'hold 20']);
+      });
+
+      test.each(ORDERS)('a rejected Off (%s) rejects both callers and holds nothing', async (order) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        clients[0].setRoomOff.mockImplementation(timeout);
+
+        const outcomes = Promise.allSettled(both(platform, order, OFF, 21));
+        await settle();
+
+        expect(await outcomes).toMatchObject([TIMED_OUT, TIMED_OUT]);
+        expect(clients[0].setRoomFixed).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        { mode: 'Off', value: OFF },
+        { mode: 'Auto', value: AUTO }
+      ])('a temperature just after $mode is answered at once and leaves nothing waiting', async ({ value }) => {
+        const platform = await launchedOn({ runMode: 'fixed' });
+        const sent = recordWrites();
+        await choose(platform, value);
+        await advance(SLIDER_DEBOUNCE_MS - 1);
+
+        const timers = jest.getTimerCount();
+        let answered = false;
+        const late = set(platform, 21).then(() => { answered = true; });
+        await flush();
+        expect(answered).toBe(true);
+        expect(jest.getTimerCount()).toBe(timers);
+        expect(platform._unsentTemperatures.size).toBe(0);
+
+        await settle();
+        await late;
+        expect(sent).toHaveLength(1);
+      });
+
+      test('every caller of a temperature dropped by Off waits for the result of Off', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        let release;
+        clients[0].setRoomOff.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+        let answered = 0;
+        const send = (value) => set(platform, value).then(() => { answered++; });
+
+        const callers = [send(20), send(21)];          // waiting when Off arrives
+        const off = choose(platform, OFF);
+        callers.push(send(22));                        // arrives after it
+        await settle();
+        expect(answered).toBe(0);
+        release();
+        await Promise.all([off, ...callers]);
+        await settle();
+
+        expect(answered).toBe(3);
+        expect(clients[0].setRoomFixed).not.toHaveBeenCalled();
+      });
+
+      test.each(ORDERS)('Off, then Heat with 22° at once (%s): held at 22°', async (order) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        await choose(platform, OFF);
+        await advance(100);
+
+        const written = Promise.all(both(platform, order, HEAT, 22));
+        await settle();
+        await written;
+
+        expect(sent).toEqual(['off', 'hold 22']);
+      });
+
+      test.each(ORDERS)('Off, then Auto with 22° at once (%s): the schedule alone', async (order) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        await choose(platform, OFF);
+        await advance(100);
+
+        const written = Promise.all(both(platform, order, AUTO, 22));
+        await settle();
+        await written;
+
+        expect(sent).toEqual(['off', 'schedule']);
+      });
+
+      test.each(ORDERS)('Off in one room drops nothing in another (%s)', async (order) => {
+        const platform = await launched();
+        addSecondRoom(platform);
+        const sent = recordWrites();
+        const off = () => choose(platform, OFF);
+        const temperature = () => set(platform, 21, SECOND);
+
+        const written = Promise.all(order === 'mode first' ? [off(), temperature()] : [temperature(), off()]);
+        await settle();
+        await written;
+
+        expect(sent).toEqual(['off', `hold 21 in ${SECOND}`]);
+      });
+
+      test.each(ORDERS)('a second Off sent with a temperature (%s) answers it, not the first', async (order) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        await choose(platform, OFF);
+        await advance(100);
+        clients[0].setRoomOff.mockImplementation(timeout);
+
+        const outcomes = Promise.allSettled(both(platform, order, OFF, 21));
+        await settle();
+
+        expect(await outcomes).toMatchObject([TIMED_OUT, TIMED_OUT]);
+        expect(clients[0].setRoomOff).toHaveBeenCalledTimes(2);
+        expect(clients[0].setRoomFixed).not.toHaveBeenCalled();
+      });
+
+      test('Off drops every queued temperature, and they wait for its result', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        let releaseOff;
+        clients[0].setRoomOff.mockImplementation(() => new Promise((resolve) => { releaseOff = resolve; }));
+        const blocker = holdChildLock(platform);
+        let answered = 0;
+        const send = (value) => set(platform, value).then(() => { answered++; });
+
+        const callers = [send(20), send(21)];
+        await advance(SLIDER_DEBOUNCE_MS);             // queued
+        callers.push(send(22));
+        await advance(SLIDER_DEBOUNCE_MS);             // queued behind it
+        const off = choose(platform, OFF);
+        blocker.release();
+        await flush();
+        expect(clients[0].setRoomOff).toHaveBeenCalledTimes(1);   // Off is not stuck
+        expect(answered).toBe(0);
+        releaseOff();
+        await Promise.all([blocker.done, off, ...callers]);
+        await advance(REFRESH_AFTER_WRITE_MS);
+
+        expect(answered).toBe(3);
+        expect(sent).toEqual([]);
+      });
+
+      test('a rejected Off rejects a queued temperature too', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        clients[0].setRoomOff.mockImplementation(timeout);
+        const blocker = holdChildLock(platform);
+        const temperature = set(platform, 21);
+        await advance(SLIDER_DEBOUNCE_MS);
+
+        const outcomes = Promise.allSettled([choose(platform, OFF), temperature]);
+        blocker.release();
+        await settle();
+
+        expect(await outcomes).toMatchObject([TIMED_OUT, TIMED_OUT]);
+        expect(clients[0].setRoomFixed).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        { name: 'Heat', mode: HEAT, then: 'hold 22' },
+        { name: 'Auto', mode: AUTO, then: 'schedule' }
+      ])('$name chosen after Off does not bring a queued temperature back', async ({ mode, then }) => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const blocker = holdChildLock(platform);
+        const dropped = set(platform, 21);
+        await advance(SLIDER_DEBOUNCE_MS);
+
+        const written = Promise.all([
+          blocker.done, dropped, choose(platform, OFF), choose(platform, mode), set(platform, 22)
+        ]);
+        await flush();
+        blocker.release();
+        await settle();
+        await written;
+
+        expect(sent).toEqual(['off', then]);
+      });
+
+      test('Off in another room leaves a queued temperature in the queue', async () => {
+        const platform = await launched();
+        addSecondRoom(platform);
+        const sent = recordWrites();
+        const blocker = holdChildLock(platform);
+        const temperature = set(platform, 21);
+        await advance(SLIDER_DEBOUNCE_MS);
+
+        await choose(platform, OFF, SECOND);
+        blocker.release();
+        await Promise.all([blocker.done, temperature]);
+
+        expect(sent).toEqual([`off in ${SECOND}`, 'hold 21']);
+      });
+
+      test('shutdown() rejects a queued temperature, and it is not sent when its turn comes', async () => {
+        const platform = await launchedOn({ runMode: 'schedule' });
+        const sent = recordWrites();
+        const blocker = holdChildLock(platform);
+        const outcome = set(platform, 21).then(() => 'answered', (err) => err.status);
+        await advance(SLIDER_DEBOUNCE_MS);
+
+        platform.shutdown();
+        blocker.release();
+        await blocker.done;
+        await flush();
+
+        await expect(outcome).resolves.toBe(-70402);
+        expect(sent).toEqual([]);
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      test('shutdown() leaves no timer from Auto behind', async () => {
+        const platform = await launched();
+        await choose(platform, AUTO);
+        platform.shutdown();
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      // As 'a temperature saved by …' in the timed group: Off, and 100 ms later
+      // a temperature, a Heat or Auto, and one more action, all before anything
+      // that waits can go on. Here Heat takes the temperature and Auto drops it.
+      describe.each([
+        { name: 'Heat', mode: HEAT, saved: ['hold 22'], withNewer: ['hold 23'] },
+        { name: 'Auto', mode: AUTO, saved: ['schedule'], withNewer: ['schedule'] }
+      ])('after Off, a temperature with $name, then in the same tick', ({ mode, saved, withNewer }) => {
+        async function offThenBoth(last) {
+          const platform = await launchedOn({ runMode: 'schedule' });
+          await choose(platform, OFF);
+          await advance(100);
+          const sent = recordWrites();
+
+          const outcomes = Promise.allSettled([
+            set(platform, 22),
+            choose(platform, mode),
+            last(platform, sent)
+          ]);
+          const timers = jest.getTimerCount();
+          await settle();
+          return { sent, timers, outcomes: await outcomes };
+        }
+
+        test('an accepted Off follows', async () => {
+          const { sent, outcomes } = await offThenBoth((platform) => choose(platform, OFF));
+
+          expect(sent).toEqual([...saved, 'off']);
+          expect(outcomes).toEqual([ACCEPTED, ACCEPTED, ACCEPTED]);
+        });
+
+        test('a rejected Off fails only its own caller', async () => {
+          const { sent, outcomes } = await offThenBoth((platform, log) => {
+            clients[0].setRoomOff.mockImplementation(async () => {
+              log.push('off');
+              throw new Error('Warmup network error: timeout');
+            });
+            return choose(platform, OFF);
+          });
+
+          expect(sent).toEqual([...saved, 'off']);
+          expect(outcomes).toMatchObject([ACCEPTED, ACCEPTED, TIMED_OUT]);
+        });
+
+        test('shutdown() leaves what was asked for, and no timer', async () => {
+          const { sent, timers, outcomes } = await offThenBoth((platform) => platform.shutdown());
+
+          expect(sent).toEqual(saved);
+          expect(outcomes).toEqual([ACCEPTED, ACCEPTED, ACCEPTED]);
+          expect(timers).toBe(0);
+          expect(jest.getTimerCount()).toBe(0);
+        });
+
+        test('a newer temperature follows', async () => {
+          const { sent, outcomes } = await offThenBoth((platform) => set(platform, 23));
+
+          expect(sent).toEqual(withNewer);
+          expect(outcomes).toEqual([ACCEPTED, ACCEPTED, ACCEPTED]);
         });
       });
     });

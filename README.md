@@ -70,7 +70,7 @@ Add a platform entry to your Homebridge `config.json`:
       "username": "you@example.com",
       "password": "your-my.warmup.com-password",
       "refresh": 60,
-      "duration": 60
+      "holdMode": "permanent"
     }
   ]
 }
@@ -83,7 +83,8 @@ Add a platform entry to your Homebridge `config.json`:
 | `username` | yes | — | Your my.warmup.com email |
 | `password` | yes | — | Your my.warmup.com password |
 | `refresh` | no | `60` | API polling interval, seconds. A change made from HomeKit is also read back about 2 seconds later, and again about 15 seconds later |
-| `duration` | no | `60` | Override duration, minutes — how long a manual temperature change stays active before the schedule resumes |
+| `holdMode` | no | `"permanent"` | What a temperature set in HomeKit does. `"permanent"`: it stays until Auto, Off or another temperature. `"timed"`: it lasts `duration` minutes, then the schedule resumes. Any other value counts as `"permanent"` and is warned about once at startup. See [Temperature changes](#temperature-changes) |
+| `duration` | no | `60` | Only with `"holdMode": "timed"` — override duration, minutes: how long a temperature change stays active before the schedule resumes |
 | `disableChildLock` | no | `false` | Hide the per-thermostat **Lock** tile. Useful when the model doesn't honour the lock command (Warmup Element Wi-Fi appears to ignore it). Removes any cached lock services on next launch. |
 | `disableVacationSwitch` | no | `false` | Hide the location-wide **Vacation Mode** switch. Removes the cached accessory on next launch. |
 | `disableFrostSwitch` | no | `false` | Hide the location-wide **Frost Protection** switch. Removes the cached accessory on next launch. |
@@ -161,19 +162,38 @@ This is optional but recommended for any account with multiple thermostats.
 ## Behaviour
 
 ### Temperature changes
-A temperature change in HomeKit creates a Warmup **override** lasting `duration` minutes. After that, the room returns to whatever schedule was active before. The exception is a temperature sent together with **Off**, which is dropped (see [Modes](#modes)).
+What a temperature change does is set by `holdMode`.
+
+**`permanent`, the default.** The temperature is held: the room stays at it until you choose **Auto** (back to the schedule), **Off**, or another temperature.
+
+- In a room that is **Off** — or under Frost Protection or Vacation, which HomeKit shows as Off — a temperature does not turn the heating on. It is kept for the next **Heat**. The room's minimum is the exception: an Off room's tile shows it without anyone having chosen it, so it is ignored there.
+- A temperature sent together with **Heat** is held.
+- A temperature sent together with **Off** or **Auto**, as a scene can do, is dropped (see [Modes](#modes)).
+
+**`timed`.** A temperature change creates a Warmup **override** lasting `duration` minutes. After that the room returns to its schedule. A temperature sent together with **Off** is dropped; one sent with Heat or Auto follows as an override.
 
 Slider drags in the Home app are debounced to 300 ms — the plugin sends one API call after you stop, not one per finger movement. As of v3.9 every HomeKit caller waiting on a slider drag resolves cleanly; earlier 3.x versions could leave a HomeKit caller hanging on the spinner if you nudged the slider mid-debounce.
 
 ### Modes
 HomeKit thermostats expose four modes; this plugin only uses three:
 
-| HomeKit | Action on Warmup |
-|---|---|
-| **Off** | `deviceOff(lid, rid)` GraphQL mutation — turns off **only that room**, matching the Warmup mobile app's per-room Off button. Off wins over a temperature sent with it, as a scene can do: a temperature still waiting to be sent when Off arrives is dropped. So is one that arrives within 300 ms after Off, unless Heat or Auto has been chosen again. |
-| **Heat** | Resumes the room's program. If the room is already in `fixed` or `override` state, no-op (preserves the override). |
-| **Auto** | Resumes the room's program (same as Heat). |
-| **Cool** | Not used — Warmup is a heating-only system. |
+| HomeKit | `permanent` (default) | `timed` |
+|---|---|---|
+| **Off** | Turns off **only that room** (`deviceOff`), matching the Warmup mobile app's per-room Off button | The same |
+| **Heat** | Holds a temperature (see below). On a room already held, nothing changes | Leaves an override or a held temperature alone; otherwise resumes the schedule |
+| **Auto** | Resumes the schedule | Resumes the schedule |
+| **Cool** | Not used — Warmup is a heating-only system | Not used |
+
+In `permanent` mode **Heat** holds the first of these that exists:
+
+1. a temperature sent with it;
+2. the temperature of an override running now, such as a boost started in the Warmup app;
+3. the last temperature chosen for the room — held from HomeKit, sent to it while it was Off, or seen held in the Warmup app;
+4. the room's comfort temperature in Warmup.
+
+If none of them is inside the room's temperature range, Heat resumes the schedule and the log says why. The last chosen temperature is saved with Homebridge's accessory cache; after a crash, or if the cache is cleared, Heat may hold an older one or the comfort temperature.
+
+**Off** wins over a temperature sent with it: a temperature still waiting to be sent when Off arrives is dropped. So is one that arrives within 300 ms after Off, unless Heat or Auto has been chosen again. In `permanent` mode **Auto** drops temperatures the same way.
 
 ### Rooms sync without a restart (since v3.12)
 Add or delete a room in the MyHeating app and it appears or disappears in
@@ -187,6 +207,19 @@ seconds.
 
 ### Off is per-room (since v3.0)
 Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstream original) used a REST endpoint that turned off the entire location regardless of which room you tapped — v3 switched to the GraphQL transport which exposes a real per-room `deviceOff` operation. If you want the old whole-house off behaviour, build a HomeKit Scene that sets every thermostat to Off at once.
+
+## Upgrading from 3.x
+
+4.0 changes what a temperature change does. With no `holdMode` in your config you get `permanent` from the first start:
+
+- A temperature set in HomeKit stays until Auto, Off or another temperature. `duration` no longer has any effect.
+- **A temperature alone no longer heats a room that is Off.** It is kept for the next Heat, so add Heat to any scene or automation that relied on the temperature alone.
+- **Heat no longer resumes the schedule** — use Auto for that. In a room where nothing has been chosen yet, Heat holds the room's comfort temperature.
+- An override already running finishes on its own timer.
+- Accessories, services and names are unchanged.
+- **Going back to 3.x does not release held rooms.** Set them to Auto first, or release them in the MyHeating app.
+
+To keep temperature changes timed, set `"holdMode": "timed"`. Two things differ from 3.x there too: Off wins over a temperature sent with it, and Heat acts on the last change made, even before the next reading arrives.
 
 ## Migration
 

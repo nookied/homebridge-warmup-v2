@@ -99,6 +99,14 @@ liveDescribe('Warmup4IE — live API', () => {
     expect(after).toEqual(before);
   }, 15000);
 
+  // Heat falls back to this in permanent mode. It is part of the one room query,
+  // so an account that rejected the field would fail every poll.
+  test('each room reports its comfort temperature as tenths, or null', () => {
+    client.room.filter((r) => r != null).forEach((room) => {
+      expect(room.comfortTemp === null || typeof room.comfortTemp === 'number').toBe(true);
+    });
+  });
+
   // Destructive cycle: turns off the whole location, waits, restores schedule.
   // Gated separately because it briefly stops the heating.
   if (process.env.WARMUP_LIVE_DESTRUCTIVE === '1') {

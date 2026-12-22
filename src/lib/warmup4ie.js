@@ -85,6 +85,7 @@ const GQL_OWNED_AND_ROOMS = `
           overrideDur
           overrideTemp
           fixedTemp
+          comfortTemp
           energy
           cost
           total
@@ -113,6 +114,10 @@ const GQL_OWNED_AND_ROOMS = `
 const GQL_DEVICE_PROGRAM = 'mutation DeviceProgram($lid: Int!, $rid: Int) { deviceProgram(lid: $lid, rid: $rid) }';
 const GQL_DEVICE_OFF = 'mutation DeviceOff($lid: Int!, $rid: Int) { deviceOff(lid: $lid, rid: $rid) }';
 const GQL_DEVICE_OVERRIDE = 'mutation DeviceOverride($lid: Int!, $rid: Int, $temperature: Int!, $minutes: Int!) { deviceOverride(lid: $lid, rid: $rid, temperature: $temperature, minutes: $minutes) }';
+
+// A permanent hold. `rid` is required here, unlike in the documents above:
+// without it Warmup would hold the whole location.
+const GQL_DEVICE_FIXED = 'mutation DeviceFixed($lid: Int!, $rid: Int!, $temperature: Int!) { deviceFixed(lid: $lid, rid: $rid, temperature: $temperature) }';
 
 // Location-wide modes (M6 batch 4 — v3.6.0). All take only `lid` and apply
 // to every room at the location. `rid` is omitted (the schema accepts that;
@@ -340,6 +345,20 @@ class Warmup4IE {
     });
   }
 
+  // A permanent hold: the room stays at this temperature until someone changes
+  // it. JSON drops an undefined id and Warmup reads a missing one as every
+  // room, so nothing is sent without one.
+  async setRoomFixed(roomId, value) {
+    if (!Number.isInteger(roomId)) {
+      throw new Error(`Warmup: no room id (${roomId}), so the hold was not sent`);
+    }
+    return this._authenticatedGraphQL(GQL_DEVICE_FIXED, {
+      lid: this._locId,
+      rid: roomId,
+      temperature: toWarmupTemperature(value)
+    });
+  }
+
   // Location-wide modes — `rid` omitted = applies to every room.
 
   async setLocationFrost() {
@@ -422,6 +441,8 @@ function normalizeRoom(r) {
     overrideDur: r.overrideDur,
     overrideTemp: tenths(r.overrideTemp),
     fixedTemp: tenths(r.fixedTemp),
+    // What Heat holds when nothing has been chosen for the room.
+    comfortTemp: tenths(r.comfortTemp),
     energy: r.energy,
     cost: r.cost,
     // Cumulative energy since first install — Eve.app reads this for the

@@ -16,6 +16,7 @@
               "overrideDur": 0,
               "overrideTemp": 0,
               "fixedTemp": 200,
+              "comfortTemp": null,
               "energy": "0",
               "cost": "0",
               "total": "0",

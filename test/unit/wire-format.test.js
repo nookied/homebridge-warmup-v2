@@ -163,6 +163,61 @@ describe('GraphQL wire-format builders', () => {
     });
   });
 
+  describe('setRoomFixed (permanent hold)', () => {
+    test('sends exactly the deviceFixed document, with the temperature in tenths', async () => {
+      const { client, captured } = stubGraphQLClient(Warmup4IE);
+      await client.setRoomFixed(456, 21.5);
+
+      expect(captured).toEqual([{
+        query: 'mutation DeviceFixed($lid: Int!, $rid: Int!, $temperature: Int!) '
+          + '{ deviceFixed(lid: $lid, rid: $rid, temperature: $temperature) }',
+        variables: { lid: 12345, rid: 456, temperature: 215 }
+      }]);
+    });
+
+    // An id that is left out means every room in the location.
+    test.each([undefined, null, NaN])('sends nothing when the room id is %s', async (roomId) => {
+      const { client, captured } = stubGraphQLClient(Warmup4IE);
+      await expect(client.setRoomFixed(roomId, 21)).rejects.toThrow(/room id/);
+      expect(captured).toHaveLength(0);
+    });
+
+    test('rejects a non-numeric temperature before hitting GraphQL', async () => {
+      const { client, captured } = stubGraphQLClient(Warmup4IE);
+      await expect(client.setRoomFixed(1, 'warm')).rejects.toThrow(/Invalid target temperature/);
+      expect(captured).toHaveLength(0);
+    });
+
+    test('leaves the last known room snapshot alone', async () => {
+      const { client } = stubGraphQLClient(Warmup4IE);
+      client.room[456] = { roomId: 456, runMode: 'schedule', targetTemp: 200 };
+      await client.setRoomFixed(456, 21);
+      expect(client.room[456]).toEqual({ roomId: 456, runMode: 'schedule', targetTemp: 200 });
+    });
+  });
+
+  describe('comfort temperature', () => {
+    const payload = (fields) => ({ user: { owned: [{ id: 12345, rooms: [{ id: 1, ...fields }] }] } });
+
+    test('is asked for on each room', async () => {
+      const { client, captured } = stubGraphQLClient(Warmup4IE, { graphqlResponse: payload({}) });
+      await client.getStatus();
+      // On `Room`, ahead of the thermostat selection.
+      expect(captured[0].query).toMatch(/rooms \{[^{}]*\bcomfortTemp\b[^{}]*thermostat4ies/);
+    });
+
+    test.each([
+      { fields: { comfortTemp: 200 }, expected: 200 },
+      { fields: { comfortTemp: '195' }, expected: 195 },
+      { fields: { comfortTemp: null }, expected: null },
+      { fields: {}, expected: null }
+    ])('$fields is normalized to $expected', async ({ fields, expected }) => {
+      const { client } = stubGraphQLClient(Warmup4IE, { graphqlResponse: payload(fields) });
+      const [room] = await client.getStatus();
+      expect(room.comfortTemp).toBe(expected);
+    });
+  });
+
   describe('write cache behaviour', () => {
     test('setRoomOff preserves the last known room snapshot until the next poll', async () => {
       const { client } = stubGraphQLClient(Warmup4IE);

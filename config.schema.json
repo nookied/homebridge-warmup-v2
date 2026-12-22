@@ -33,13 +33,23 @@
         "maximum": 600,
         "description": "How often to fetch room status from the Warmup cloud. Lower values = more responsive, more API load. Warmup may throttle accounts that poll faster than 30s."
       },
+      "holdMode": {
+        "title": "Temperature changes",
+        "type": "string",
+        "default": "permanent",
+        "oneOf": [
+          { "title": "Permanent: stays until Auto, Off or another temperature", "enum": ["permanent"] },
+          { "title": "Timed: lasts for the override duration, then the schedule resumes", "enum": ["timed"] }
+        ],
+        "description": "What a temperature set in HomeKit does. With 'Permanent', Heat also holds a temperature; use Auto to resume the schedule."
+      },
       "duration": {
         "title": "Override duration (minutes)",
         "type": "integer",
         "default": 60,
         "minimum": 5,
         "maximum": 1440,
-        "description": "How long a manual temperature change stays active before the schedule resumes. Maximum 1440 (24 h)."
+        "description": "Only counts when temperature changes are 'Timed' (holdMode \"timed\"): how long a change stays active before the schedule resumes. Maximum 1440 (24 h)."
       },
       "disableChildLock": {
         "title": "Hide child-lock control",

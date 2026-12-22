@@ -28,6 +28,7 @@
 const debug = require('debug')('warmup4ie');
 const { Warmup4IE } = require('./lib/warmup4ie');
 const { deriveCurrentHeatingState, deriveTargetHeatingState } = require('./lib/state');
+const { decide, isInRange } = require('./lib/hold');
 const { deriveFirmwareRevision, deriveTotalConsumption } = require('./lib/metadata');
 const { resolveFormats, resolvePerms } = require('./lib/hap-compat');
 const { version: PLUGIN_VERSION, name: PLUGIN_NAME } = require('../package.json');
@@ -43,6 +44,10 @@ const SECOND_REFRESH_AFTER_WRITE_MS = 15000;
 // reading of the room requested sooner than this is not shown. Must stay shorter
 // than REFRESH_AFTER_WRITE_MS, or the first read-back would not count.
 const STALE_AFTER_WRITE_MS = 1500;
+// How long after a write to the room a reading must be requested before a hold
+// in it counts as chosen: until then it may still carry the previous target.
+const KEEP_HOLD_AFTER_WRITE_MS = 15000;
+const HOLD_MODES = ['permanent', 'timed'];
 const DEFAULT_REFRESH_SECONDS = 60;
 const MIN_REFRESH_SECONDS = 30;
 const MAX_REFRESH_SECONDS = 600;
@@ -164,6 +169,12 @@ function warmup4iePlatform(log, config = {}, api) {
   this.password = config.password;
   this.refresh = boundedInteger(config.refresh, DEFAULT_REFRESH_SECONDS, MIN_REFRESH_SECONDS, MAX_REFRESH_SECONDS);
   this.duration = boundedInteger(config.duration, DEFAULT_DURATION_MINUTES, MIN_DURATION_MINUTES, MAX_DURATION_MINUTES);
+  // What a temperature set in HomeKit becomes: a hold, or an override lasting
+  // `duration` minutes.
+  this.holdMode = holdModeFrom(config.holdMode, log);
+  log.info(this.holdMode === 'timed'
+    ? `holdMode "timed": a temperature set in HomeKit lasts ${this.duration} minutes.`
+    : 'holdMode "permanent": a temperature set in HomeKit stays until Auto, Off or another temperature.');
   // Feature toggles. Each defaults to enabled (false). Setting any of
   // these to `true` in config.json hides the corresponding HomeKit
   // accessory and removes it from cached state on next launch — useful
@@ -208,9 +219,15 @@ function warmup4iePlatform(log, config = {}, api) {
   // Map<UUID, {pending, settledAt}> — per-room writes, so that a reading older
   // than one of them, or too soon after it, is never shown. See isStaleReading.
   this._roomWrites = new Map();
-  // Map<UUID, {off, timer}> — rooms switched Off within the last
-  // SLIDER_DEBOUNCE_MS. See openOffWindow.
-  this._offWindows = new Map();
+  // Map<UUID, {mode, write, timer}> — rooms given a mode that drops a
+  // temperature within the last SLIDER_DEBOUNCE_MS. See openDropWindow.
+  this._dropWindows = new Map();
+  // Map<UUID, runMode> — the mode of the last write Warmup accepted for each
+  // room, until a reading that is not stale replaces it. See roomNow.
+  this._acceptedModes = new Map();
+  // Map<UUID, {temperatures, written}> — a Heat that a temperature sent with it
+  // can still join. See holdForHeat.
+  this._openHeats = new Map();
   this._pollTimer = null;
   // True while a read is running, whether the interval or a write asked for it.
   // Guards against stacking a second one on top of a slow one.
@@ -265,6 +282,7 @@ warmup4iePlatform.prototype = {
       this.log.info('Found %s room(s)', rooms.length);
       logSensorModes(this, rooms);
       this.reconcileAccessories(rooms);
+      rooms.forEach((room) => rememberHold(this, room, performance.now()));
       this.reconcileLocationAccessories();
       this.startPolling();
     });
@@ -328,6 +346,7 @@ warmup4iePlatform.prototype = {
         this.accessories.delete(accUuid);
         this._writeChains.delete(accUuid);
         this._roomWrites.delete(accUuid);
+        this._acceptedModes.delete(accUuid);
       }
     }
     if (stale.length) {
@@ -391,7 +410,9 @@ warmup4iePlatform.prototype = {
         this.reconcileAccessories(rooms, isStale);
       }
       rooms.forEach((room) => {
-        if (!isStale(uuidForRoom(room.roomId))) updateAccessoryState(this, room);
+        if (isStale(uuidForRoom(room.roomId))) return;
+        updateAccessoryState(this, room);
+        rememberHold(this, room, requestedAt);
       });
       pushLocationSwitchStates(this);
     } catch (err) {
@@ -422,8 +443,8 @@ warmup4iePlatform.prototype = {
     for (const accessoryUuid of [...this._unsentTemperatures.keys()]) {
       takeUnsentTemperatures(this, accessoryUuid).forEach((entry) => entry.reject(notReadyError()));
     }
-    for (const offWindow of this._offWindows.values()) clearTimeout(offWindow.timer);
-    this._offWindows.clear();
+    for (const dropWindow of this._dropWindows.values()) clearTimeout(dropWindow.timer);
+    this._dropWindows.clear();
     this._writeChains.clear();
     this._pollInFlight = false;
   }
@@ -610,8 +631,7 @@ function attachAccessoryServices(platform, accessory, room) {
 
   // Initial state push.
   accessory.context.roomId = room.roomId;
-  accessory.context.room = room;
-  pushRoomState(accessory, room);
+  showReading(platform, accessory, room);
 
   debug('attachAccessoryServices for %s done', room.roomName);
 }
@@ -623,8 +643,24 @@ function attachAccessoryServices(platform, accessory, room) {
 function updateAccessoryState(platform, room) {
   const accessory = platform.accessories.get(uuidForRoom(room.roomId));
   if (!accessory) return;
+  showReading(platform, accessory, room);
+}
+
+// A reading that is shown also replaces what the plugin last sent.
+function showReading(platform, accessory, room) {
   accessory.context.room = room;
+  platform._acceptedModes.delete(accessory.UUID);
   pushRoomState(accessory, room);
+}
+
+// A hold that a reading shows, set here or in the Warmup app, is the room's last
+// chosen temperature.
+function rememberHold(platform, room, requestedAt) {
+  const accessory = platform.accessories.get(uuidForRoom(room.roomId));
+  if (!accessory || room.runMode !== 'fixed' || !isInRange(room.targetTemp, room)) return;
+  const writes = platform._roomWrites.get(accessory.UUID);
+  if (writes && requestedAt - writes.settledAt < KEEP_HOLD_AFTER_WRITE_MS) return;
+  accessory.context.chosenTemp = room.targetTemp;
 }
 
 function pushRoomState(accessory, room) {
@@ -709,29 +745,32 @@ function pushRoomState(accessory, room) {
 // ---------------------------------------------------------------------------
 
 async function handleTargetHeatingCoolingSet(platform, accessory, value) {
-  const room = accessory.context.room || {};
   platform.log.debug('Set HeatingCoolingState for %s → %s', accessory.displayName, value);
   if (!platform.thermostats) throw notReadyError();
+  const timed = platform.holdMode === 'timed';
   try {
     switch (value) {
       case 0: { // Off — per-room since v3 (was location-wide in v2 due to API limit)
-        const off = enqueueAccessoryWrite(platform, accessory, () =>
-          platform.thermostats.setRoomOff(accessory.context.roomId));
-        openOffWindow(platform, accessory, off);
+        platform._openHeats.delete(accessory.UUID);
+        const off = enqueueAccessoryWrite(platform, accessory, () => sendOff(platform, accessory));
+        openDropWindow(platform, accessory, 'Off', off);
         await off;
         break;
       }
-      case 1: // Heat — keep override/fixed if already set, otherwise resume schedule
-        cancelOffWindow(platform, accessory);
-        if (room.runMode === 'fixed' || room.runMode === 'override') return;
-        await enqueueAccessoryWrite(platform, accessory, () =>
-          platform.thermostats.setRoomAuto(accessory.context.roomId));
+      case 1: // Heat
+        cancelDropWindow(platform, accessory);
+        await (timed ? resumeForHeat(platform, accessory) : holdForHeat(platform, accessory));
         break;
-      case 3: // Auto
-        cancelOffWindow(platform, accessory);
-        await enqueueAccessoryWrite(platform, accessory, () =>
-          platform.thermostats.setRoomAuto(accessory.context.roomId));
+      case 3: { // Auto
+        platform._openHeats.delete(accessory.UUID);
+        cancelDropWindow(platform, accessory);
+        const auto = enqueueAccessoryWrite(platform, accessory, () => sendSchedule(platform, accessory));
+        // A temperature sent with Auto is dropped too, as it would hold the
+        // room straight away. In timed mode it follows as an override.
+        if (!timed) openDropWindow(platform, accessory, 'Auto', auto);
+        await auto;
         break;
+      }
     }
   } catch (err) {
     platform.log.error('Set HeatingCoolingState for %s failed: %s', accessory.displayName, err.message);
@@ -739,11 +778,104 @@ async function handleTargetHeatingCoolingSet(platform, accessory, value) {
   }
 }
 
+// Timed mode: Heat leaves an override or a hold alone and otherwise resumes the
+// schedule. It is judged at its turn, so it acts on the last change made.
+function resumeForHeat(platform, accessory) {
+  return enqueueAccessoryWrite(platform, accessory, () => {
+    const { runMode } = roomNow(platform, accessory);
+    if (runMode === 'fixed' || runMode === 'override') return undefined;
+    return sendSchedule(platform, accessory);
+  });
+}
+
+// Permanent mode: Heat joins the room's queue at once, as Off does, and takes
+// the room's unsent temperatures with it. Together they are one hold.
+async function holdForHeat(platform, accessory) {
+  const taken = takeUnsentTemperatures(platform, accessory.UUID);
+  const temperatures = taken.map((entry) => toTenths(entry.value));
+  const written = enqueueAccessoryWrite(platform, accessory, () =>
+    sendHeat(platform, accessory, temperatures));
+  taken.forEach((entry) => answerWith(entry, written));
+
+  // HAP-NodeJS starts every handler of one request before any of them goes on,
+  // so a temperature sent with this Heat joins it here, even when it is listed
+  // second. The write's turn comes later than that, so Heat is not delayed.
+  const heat = { temperatures, written };
+  platform._openHeats.set(accessory.UUID, heat);
+  await null;
+  if (platform._openHeats.get(accessory.UUID) === heat) platform._openHeats.delete(accessory.UUID);
+  return written;
+}
+
+// What the room is doing, asked at a write's turn: the last mode Warmup accepted
+// from here when that is newer than the last reading shown.
+function roomNow(platform, accessory) {
+  const room = accessory.context.room || {};
+  return {
+    runMode: platform._acceptedModes.get(accessory.UUID) || room.runMode,
+    minTemp: room.minTemp,
+    maxTemp: room.maxTemp,
+    overrideTemp: room.overrideTemp,
+    comfortTemp: room.comfortTemp,
+    chosenTemp: accessory.context.chosenTemp
+  };
+}
+
+// The writes, each recording what Warmup accepted.
+async function sendOff(platform, accessory) {
+  await platform.thermostats.setRoomOff(accessory.context.roomId);
+  platform._acceptedModes.set(accessory.UUID, 'off');
+}
+
+async function sendSchedule(platform, accessory) {
+  await platform.thermostats.setRoomAuto(accessory.context.roomId);
+  platform._acceptedModes.set(accessory.UUID, 'schedule');
+}
+
+async function sendOverride(platform, accessory, celsius) {
+  await platform.thermostats.setTargetTemperature(accessory.context.roomId, celsius);
+  platform._acceptedModes.set(accessory.UUID, 'override');
+}
+
+async function sendHold(platform, accessory, temperature) {
+  await platform.thermostats.setRoomFixed(accessory.context.roomId, temperature / 10);
+  platform._acceptedModes.set(accessory.UUID, 'fixed');
+  accessory.context.chosenTemp = temperature;
+}
+
+// Permanent mode's Heat at its turn: at most one write.
+async function sendHeat(platform, accessory, temperatures) {
+  const decision = decide('heat', temperatures, roomNow(platform, accessory));
+  if (decision.write === 'hold') {
+    await sendHold(platform, accessory, decision.temperature);
+  } else if (decision.write === 'schedule') {
+    platform.log.warn(
+      '%s has no temperature to hold (no chosen or comfort temperature inside its range): resuming the schedule',
+      accessory.displayName
+    );
+    await sendSchedule(platform, accessory);
+  }
+}
+
+// Permanent mode's temperature at its turn: a hold, or only remembered when the
+// room is Off.
+async function sendTemperatureAlone(platform, accessory, celsius) {
+  const decision = decide(null, [toTenths(celsius)], roomNow(platform, accessory));
+  if (decision.write === 'hold') {
+    await sendHold(platform, accessory, decision.temperature);
+  } else if (decision.keep !== undefined) {
+    accessory.context.chosenTemp = decision.keep;
+    platform.log.debug('%s is off: keeping %s° for the next Heat', accessory.displayName, celsius);
+  }
+}
+
 // A temperature is on the room's record from here until its cloud call starts,
-// Off drops it, or shutdown() rejects it. Whatever goes on after a wait first
-// checks that the entry is still there, at the stage it was left in:
+// Off or Auto drops it, Heat takes it, or shutdown() rejects it. Whatever goes on
+// after a wait first checks that the entry is still there, at the stage it was
+// left in:
 //
-//   'deciding'  arrived just after Off; about to be dropped or start its wait
+//   'deciding'  arrived just after Off or Auto; about to be dropped or start its
+//               wait
 //   'waiting'   in the trailing-edge debounce; a newer value restarts it
 //   'queued'    wait over; behind another write to the room
 //
@@ -751,6 +883,13 @@ async function handleTargetHeatingCoolingSet(platform, accessory, value) {
 function handleTargetTemperatureSet(platform, accessory, value) {
   platform.log.debug('Set TargetTemperature for %s → %s°', accessory.displayName, value);
   if (!platform.thermostats) return Promise.reject(notReadyError());
+
+  // Sent with a Heat that has not had its turn: it is part of that write.
+  const heat = platform._openHeats.get(accessory.UUID);
+  if (heat) {
+    heat.temperatures.push(toTenths(value));
+    return heat.written.catch((err) => { throw asHapStatusError(err); });
+  }
 
   const newest = (platform._unsentTemperatures.get(accessory.UUID) || []).at(-1);
   if (newest && newest.stage !== 'queued') {
@@ -760,8 +899,8 @@ function handleTargetTemperatureSet(platform, accessory, value) {
   }
 
   const entry = addUnsentTemperature(platform, accessory.UUID, value);
-  if (platform._offWindows.has(accessory.UUID)) {
-    decideTemperatureAfterOff(platform, accessory, entry);
+  if (platform._dropWindows.has(accessory.UUID)) {
+    decideTemperatureInWindow(platform, accessory, entry);
   } else {
     startTemperatureWait(platform, accessory, entry);
   }
@@ -812,12 +951,14 @@ async function sendTemperature(platform, accessory, entry) {
   let started = false;
   try {
     await enqueueAccessoryWrite(platform, accessory, () => {
-      // Off or shutdown() took it and answers its callers. This must not wait
-      // for Off, which is queued behind it.
+      // A mode or shutdown() took it and answers its callers. This must not wait
+      // for that mode, which is queued behind it.
       if (!isUnsentAt(platform, accessory.UUID, entry, 'queued')) return undefined;
       removeUnsentTemperature(platform, accessory.UUID, entry);
       started = true;
-      return platform.thermostats.setTargetTemperature(accessory.context.roomId, entry.value);
+      return platform.holdMode === 'timed'
+        ? sendOverride(platform, accessory, entry.value)
+        : sendTemperatureAlone(platform, accessory, entry.value);
     });
     if (started) entry.resolve();
   } catch (err) {
@@ -827,54 +968,65 @@ async function sendTemperature(platform, accessory, entry) {
 }
 
 // ---------------------------------------------------------------------------
-// Off wins over a temperature sent with it. HomeKit delivers the two as
-// separate writes, in either order, and a temperature that reaches Warmup after
-// `deviceOff` turns the room back on. Off is sent at once; the temperature is
-// the one dropped.
+// Off wins over a temperature sent with it, and in permanent mode so does Auto.
+// HomeKit delivers the two as separate writes, in either order, and a temperature
+// that reaches Warmup second turns an Off room back on, or holds a room that was
+// put on its schedule. The mode is sent at once; the temperature is the one
+// dropped.
 // ---------------------------------------------------------------------------
 
 // Drops every temperature not yet sent to this room, and opens the window in
-// which a later one is dropped too. `off` is the Off write.
-function openOffWindow(platform, accessory, off) {
+// which a later one is dropped too. `write` is the write of `mode`.
+function openDropWindow(platform, accessory, mode, write) {
   const key = accessory.UUID;
-  const previous = platform._offWindows.get(key);
+  const previous = platform._dropWindows.get(key);
   if (previous) clearTimeout(previous.timer);
-  platform._offWindows.set(key, {
-    off,
-    timer: setTimeout(() => platform._offWindows.delete(key), SLIDER_DEBOUNCE_MS)
-  });
+  const dropWindow = {
+    mode,
+    write,
+    timer: setTimeout(() => platform._dropWindows.delete(key), SLIDER_DEBOUNCE_MS)
+  };
+  platform._dropWindows.set(key, dropWindow);
 
-  takeUnsentTemperatures(platform, key).forEach((entry) => dropTemperature(platform, accessory, entry, off));
+  takeUnsentTemperatures(platform, key)
+    .forEach((entry) => dropTemperature(platform, accessory, entry, dropWindow));
 }
 
-// Heat or Auto ends the window: a temperature sent with either one is wanted.
-function cancelOffWindow(platform, accessory) {
-  const offWindow = platform._offWindows.get(accessory.UUID);
-  if (!offWindow) return;
-  clearTimeout(offWindow.timer);
-  platform._offWindows.delete(accessory.UUID);
+// A later Heat ends the window, as does a later Auto before it opens its own: a
+// temperature sent with either one does not belong to the earlier mode.
+function cancelDropWindow(platform, accessory) {
+  const dropWindow = platform._dropWindows.get(accessory.UUID);
+  if (!dropWindow) return;
+  clearTimeout(dropWindow.timer);
+  platform._dropWindows.delete(accessory.UUID);
 }
 
-async function decideTemperatureAfterOff(platform, accessory, entry) {
+async function decideTemperatureInWindow(platform, accessory, entry) {
   // HAP-NodeJS starts every handler of one request before any of them goes on,
-  // so a Heat or Auto sent with this temperature has ended the window by now,
-  // even when it is listed second.
+  // so a mode sent with this temperature has ended or replaced the window by
+  // now, even when it is listed second.
   await null;
   if (!isUnsentAt(platform, accessory.UUID, entry, 'deciding')) return;
-  const offWindow = platform._offWindows.get(accessory.UUID);
-  if (!offWindow) {
+  const dropWindow = platform._dropWindows.get(accessory.UUID);
+  if (!dropWindow) {
     startTemperatureWait(platform, accessory, entry);
     return;
   }
   removeUnsentTemperature(platform, accessory.UUID, entry);
-  dropTemperature(platform, accessory, entry, offWindow.off);
+  dropTemperature(platform, accessory, entry, dropWindow);
 }
 
 // For an entry already off the record: it is never sent, and its callers get the
-// result of Off.
-function dropTemperature(platform, accessory, entry, off) {
-  platform.log.debug('Dropped TargetTemperature for %s → %s°: Off wins', accessory.displayName, entry.value);
-  off.then(() => entry.resolve(), (err) => entry.reject(asHapStatusError(err)));
+// result of the mode that dropped it.
+function dropTemperature(platform, accessory, entry, dropWindow) {
+  platform.log.debug(`Dropped TargetTemperature for %s → %s°: ${dropWindow.mode} wins`,
+    accessory.displayName, entry.value);
+  answerWith(entry, dropWindow.write);
+}
+
+// Settles the callers of an entry with the result of another write.
+function answerWith(entry, write) {
+  write.then(() => entry.resolve(), (err) => entry.reject(asHapStatusError(err)));
 }
 
 async function handleChildLockSet(platform, accessory, value) {
@@ -996,6 +1148,25 @@ function isStaleReading(platform, accessoryUuid, requestedAt) {
   const writes = platform._roomWrites.get(accessoryUuid);
   return hasPendingWrite(platform, accessoryUuid) ||
     Boolean(writes && requestedAt - writes.settledAt < STALE_AFTER_WRITE_MS);
+}
+
+// `holdMode` from config.json: absent or empty means permanent, and so does a
+// word that is not one of the two, with a warning.
+function holdModeFrom(value, log) {
+  if (value === undefined || value === null) return 'permanent';
+  if (typeof value === 'string') {
+    const word = value.trim().toLowerCase();
+    if (word === '') return 'permanent';
+    if (HOLD_MODES.includes(word)) return word;
+  }
+  log.warn(`holdMode ${JSON.stringify(value)} is not recognised: the two values are `
+    + '"permanent" and "timed". Using "permanent".');
+  return 'permanent';
+}
+
+// HomeKit's °C to the tenths that readings and the decision use.
+function toTenths(celsius) {
+  return Math.round(celsius * 10);
 }
 
 // Map a Warmup error to an HAP status code. Coarse but better than the

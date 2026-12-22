@@ -98,6 +98,24 @@ describe('Warmup4IE constructor bootstrap (REST login + GraphQL owned[])', () =>
     });
   });
 
+  test.each([
+    { fixture: 'graphql.owned.json', expected: [200, 200, 210] },
+    { fixture: 'graphql.owned.unpaired.json', expected: [null] }
+  ])('comfortTemp arrives from $fixture as tenths, or null', ({ fixture, expected }) => {
+    restoreFetch = sequencedFetch([
+      { url: REST_URL, body: loadFixture('userLogin.success.json') },
+      { url: GRAPHQL_URL, body: loadFixture(fixture) }
+    ]);
+
+    return new Promise((resolve) => {
+      new Warmup4IE({ username: 'u', password: 'p', refresh: 60, duration: 60 }, (err, rooms) => {
+        expect(err).toBeNull();
+        expect(rooms.map((r) => r.comfortTemp)).toEqual(expected);
+        resolve();
+      });
+    });
+  });
+
   test('login fails → callback receives Error, no GraphQL calls follow', () => {
     let calls = 0;
     restoreFetch = sequencedFetch([

@@ -9,6 +9,29 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- **A temperature set in HomeKit is now held.** It stays until Auto, Off or
+  another temperature. A new `holdMode` setting chooses between `"permanent"`,
+  the default, and `"timed"`, which keeps the 3.x override lasting `duration`
+  minutes; `duration` has no effect otherwise. With no `holdMode` in
+  `config.json`, an upgraded install holds permanently from its first start. In
+  `permanent` mode:
+  - **A temperature alone no longer heats a room that is Off**, or under Frost
+    Protection or Vacation. It is kept for the next Heat. Scenes and automations
+    that relied on it need Heat added.
+  - **Heat no longer resumes the schedule.** It holds a temperature: the one sent
+    with it, else that of a running override, else the last one chosen for the
+    room, else the room's comfort temperature. Use Auto for the schedule.
+  - Auto resumes the schedule and drops a temperature sent with it, as Off does.
+  - Heat and a temperature sent together are one request to Warmup, a permanent
+    hold.
+  - The room query now also asks for the room's comfort temperature.
+- **Going back to 3.x does not release held rooms.** Set them to Auto first.
+- **In both modes, Heat acts on the last change made.** It was judged from the
+  last reading, so Heat soon after Off in a room that had an override sent
+  nothing, and Heat soon after a temperature change cancelled that change.
+
 ### Fixed
 
 - **A tile now follows a change within seconds, and an older reading no longer
@@ -25,8 +48,8 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   Off together with a temperature now turns the room off. Before, it turned the
   room off and then heated it at that temperature for `duration` minutes, so an
   automation that relied on that no longer heats the room. A temperature that
-  arrives within 300 ms after Off is dropped too. Heat or Auto with a
-  temperature is unchanged.
+  arrives within 300 ms after Off is dropped too. With `holdMode: "timed"`, Heat
+  or Auto with a temperature is unchanged.
 
 ---
 
