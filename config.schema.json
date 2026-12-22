@@ -55,7 +55,7 @@
         "title": "Hide child-lock control",
         "type": "boolean",
         "default": false,
-        "description": "Hides the per-thermostat 'Lock' tile in HomeKit. Useful when the device model doesn't honour the lock command (e.g. Warmup Element Wi-Fi). Cached lock services are removed on next launch."
+        "description": "Hides the per-thermostat 'Lock' tile in HomeKit, if you don't want it or your thermostat ignores the lock command. Cached lock services are removed on next launch."
       },
       "disableVacationSwitch": {
         "title": "Hide Vacation Mode switch",

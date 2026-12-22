@@ -296,7 +296,8 @@ room's mode (the next reading corrects it); "until next heating period".
 **Gate, passed on 2026-12-22** ([results](.agents/handoffs/permanent-hold.md#write-test-2026-12-22),
 one room): `deviceFixed` holds in Warmup, and the wall thermostat went on showing
 the room's temperature, not the held one; brightness writes reach the panel. **Our child-lock mutation is rejected** (HTTP 409: `deviceAdvanced` needs a
-sub-selection), so the Lock tile does not work in 3.13.2. The schema has no
+sub-selection), so the Lock tile does not work in 3.13.2. The query is fixed for
+4.0, and a lock and unlock were seen on a real thermostat. The schema has no
 contrast field.
 
 ## HomeKit mapping
@@ -349,7 +350,7 @@ Manual temperature changes go through `setRoomFixed` → GraphQL `deviceFixed` i
     "refresh": 60,                      // optional; polling interval, seconds (default 60, min 30, max 600)
     "holdMode": "permanent",            // optional; "permanent" (default) or "timed" — what a temperature change does
     "duration": 60,                     // optional; only with holdMode "timed": override duration, minutes (default 60, min 5, max 1440)
-    "disableChildLock": false,          // optional; hide per-thermostat Lock tile (Element model doesn't honour the mutation)
+    "disableChildLock": false,          // optional; hide per-thermostat Lock tile (unwanted, or the thermostat ignores the lock command)
     "disableVacationSwitch": false,     // optional; hide location-wide Vacation Mode switch
     "disableFrostSwitch": false,        // optional; hide location-wide Frost Protection switch
     "disableAirSensor": false,          // optional; hide standalone air-temp sensor tile (air reading still on Thermostat.CurrentTemperature)

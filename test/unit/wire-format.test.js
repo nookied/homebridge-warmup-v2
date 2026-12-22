@@ -161,6 +161,17 @@ describe('GraphQL wire-format builders', () => {
       expect(captured[2].variables.lock).toBe(false);
       expect(captured[3].variables.lock).toBe(true);
     });
+
+    test('the lock query selects a field of the Room that deviceAdvanced returns', async () => {
+      const { client, captured } = stubGraphQLClient(Warmup4IE);
+      await client.setRoomChildLock(123, true);
+
+      // The whole document, because the stub accepts any query: without the
+      // `{ id }` sub-selection Warmup rejects the request.
+      expect(captured[0].query).toBe(
+        'mutation DeviceAdvancedLock($lid: Int!, $rid: Int!, $lock: Boolean!) { deviceAdvanced(lid: $lid, rid: $rid, lock: $lock) { id } }'
+      );
+    });
   });
 
   describe('setRoomFixed (permanent hold)', () => {

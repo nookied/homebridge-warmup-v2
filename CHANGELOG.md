@@ -34,6 +34,22 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
 
 ### Fixed
 
+- **Warmup refused the child-lock command.** The plugin's lock and unlock
+  query named no field of the `Room` that `deviceAdvanced` returns, so Warmup
+  answered HTTP 409 and HomeKit showed an error. The query now selects `id`,
+  and Warmup accepts it. A thermostat has been seen to lock and unlock from
+  HomeKit with this change.
+
+  **This can change what your automations do.** A scene or automation that
+  sets the lock fails on 3.13.2. With this release its command reaches Warmup,
+  so it can start to lock the thermostat's screen. Unlock it from the same
+  tile.
+
+  If you hid the lock tile because it did not work, you can set
+  `disableChildLock` back to `false`. The 3.10.0 notes passed on a user report
+  that the Element Wi-Fi accepts the command but does not lock its screen.
+  That has not been checked with the corrected command, so try the lock on
+  your thermostat before you rely on it.
 - **A tile now follows a change within seconds, and an older reading no longer
   undoes it.** The plugin reads Warmup back about 2 seconds after a change to a
   room, successful or not, and again about 15 seconds after it, each time once
@@ -50,6 +66,7 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   automation that relied on that no longer heats the room. A temperature that
   arrives within 300 ms after Off is dropped too. With `holdMode: "timed"`, Heat
   or Auto with a temperature is unchanged.
+
 
 ---
 

@@ -85,7 +85,7 @@ Add a platform entry to your Homebridge `config.json`:
 | `refresh` | no | `60` | API polling interval, seconds. A change made from HomeKit is also read back about 2 seconds later, and again about 15 seconds later |
 | `holdMode` | no | `"permanent"` | What a temperature set in HomeKit does. `"permanent"`: it stays until Auto, Off or another temperature. `"timed"`: it lasts `duration` minutes, then the schedule resumes. Any other value counts as `"permanent"` and is warned about once at startup. See [Temperature changes](#temperature-changes) |
 | `duration` | no | `60` | Only with `"holdMode": "timed"` — override duration, minutes: how long a temperature change stays active before the schedule resumes |
-| `disableChildLock` | no | `false` | Hide the per-thermostat **Lock** tile. Useful when the model doesn't honour the lock command (Warmup Element Wi-Fi appears to ignore it). Removes any cached lock services on next launch. |
+| `disableChildLock` | no | `false` | Hide the per-thermostat **Lock** tile, if you don't want it or your thermostat ignores the lock command. Removes any cached lock services on next launch. |
 | `disableVacationSwitch` | no | `false` | Hide the location-wide **Vacation Mode** switch. Removes the cached accessory on next launch. |
 | `disableFrostSwitch` | no | `false` | Hide the location-wide **Frost Protection** switch. Removes the cached accessory on next launch. |
 | `disableHistory` | no | `false` | Turn off the Eve.app history graphs. **Worth enabling if you don't use Eve** — it skips a history service per room, its timer, and the history files written periodically to the Homebridge storage directory, which is worth having on an SD-card host. See [Memory use](#memory-use) below. No HomeKit characteristic changes either way. |
@@ -258,7 +258,11 @@ We currently set `Model = "Wi-Fi Thermostat"` because Warmup's cloud payload is 
 That's expected — only the 4iE has dual floor probes. Single-probe models return null/zero for the unused channel.
 
 ### Child lock tile in HomeKit doesn't actually lock my thermostat
-Some models (notably the **Warmup Element Wi-Fi**) accept the `deviceAdvanced.lock` GraphQL mutation but don't actually disable the touch screen. Set `"disableChildLock": true` in your config to hide the lock tile — it'll be removed on next restart. There's no reliable per-model capability flag in the Warmup API yet, so the toggle is opt-out. If your model *does* honour the command, just leave the default.
+Versions up to 3.13.2 send a lock command that Warmup refuses, so locking and unlocking from HomeKit end in an error. Update to 4.0 or later.
+
+Before 4.0, one user reported that a **Warmup Element Wi-Fi** accepted the command but its screen stayed unlocked. Check the screen itself before you rely on the lock.
+
+If you don't want the lock tile, or your thermostat ignores the command (no `Set ChildLock … failed` in the log, yet the screen still accepts touch), set `"disableChildLock": true` in your config to hide it — it'll be removed on next restart. There's no reliable per-model capability flag in the Warmup API yet, so the toggle is opt-out.
 
 ### I don't want the Vacation Mode / Frost Protection switches in HomeKit
 Set `"disableVacationSwitch": true` and/or `"disableFrostSwitch": true` in your config. The cached accessories are unregistered on the next reconcile and disappear from the Home app.

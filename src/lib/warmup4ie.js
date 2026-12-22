@@ -151,7 +151,10 @@ const NO_PROBE_SENTINEL = 900;
 // child lock, brightness, sensor offsets, etc. We currently only use it for
 // child lock (M6 batch 5). Other args are sent as-is when the caller passes
 // them; the gateway accepts partial argument lists.
-const GQL_DEVICE_ADVANCED_LOCK = 'mutation DeviceAdvancedLock($lid: Int!, $rid: Int!, $lock: Boolean!) { deviceAdvanced(lid: $lid, rid: $rid, lock: $lock) }';
+//
+// Unlike the other mutations here, it returns a `Room` rather than a Boolean,
+// so the query has to select a field of it. Without one Warmup answers HTTP 409.
+const GQL_DEVICE_ADVANCED_LOCK = 'mutation DeviceAdvancedLock($lid: Int!, $rid: Int!, $lock: Boolean!) { deviceAdvanced(lid: $lid, rid: $rid, lock: $lock) { id } }';
 
 // Token-related errors that should trigger one re-auth + retry. Includes
 // HTTP 401, REST status.code 100/102/103, and any GraphQL error message
