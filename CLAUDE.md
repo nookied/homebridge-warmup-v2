@@ -236,6 +236,8 @@ them is a wire-protocol change requiring a live test, for no measurable gain.
 
 ## Planned: 4.0 permanent hold (agreed 2026-12-22, not built yet)
 
+Evidence, sources and open questions: `docs/research/permanent-hold.md`.
+
 **Problem:** every HomeKit temperature change is a timed `deviceOverride`, so
 after `duration` minutes the room falls back to its schedule, showing Auto and
 often 5 °C (probably the Warmup *setback* temperature; unconfirmed).
@@ -470,6 +472,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/fixtures/*.json` | Sanitized API response samples (REST login + GraphQL owned/unpaired/error/mutation). **Keep `graphql.owned.json` in step with `GQL_OWNED_AND_ROOMS`** — it silently went three releases stale before v3.12.0, leaving the newer fields with no integration coverage. |
 | `test/helpers.js` | Shared test utilities (fetch stubbing, response builder, fixture loader) |
 | `tools/probe-fields.js` | Maintainer-only. Probes candidate GraphQL fields against a real account, one field group per query so a gateway rejection isolates itself. Produced the 2026-08-28 field survey. Excluded from the npm tarball. |
+| `docs/research/permanent-hold.md` | Research behind the 4.0 permanent hold and display settings. Excluded from the npm tarball. |
 | `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness and the lock query on one room, then restores it. Excluded from the npm tarball. |
 | `test/unit/probe-hold.test.js` | Proves the probe puts the room back from every starting mode, after an interrupt and after failed writes, and reports it when it can't |
 | `test/hbConfig/config.json` | Sandbox Homebridge config for `npm run watch` (gitignored; the copy at HEAD has placeholder credentials) |
