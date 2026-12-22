@@ -13,6 +13,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's read of row C](#leads-read-of-row-c) and [the sorting](#leads-sorting-of-the-read-of-row-c)
 - [Lead's sorting of queue rows 26 and 27](#leads-sorting-of-queue-rows-26-and-27), [four questions for the owner](#questions-for-the-owner) and [the brief of the pass](#leads-brief-of-queue-rows-21-22-26-and-27) (row D)
 - [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, [the sorting](#leads-sorting-of-the-read-of-the-pass) of the fresh session's read and [the correction's brief](#leads-brief-of-the-passs-correction), and [my read of it](#leads-read-of-the-passs-correction)
+- [Lead's sorting](#leads-sorting-of-the-read-of-the-countdown-and-the-correction) of the read of the countdown and the correction, and [the last correction's brief](#leads-brief-of-the-last-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
@@ -896,7 +897,7 @@ A fresh Claude session that did not build it, then the lead's security read, or 
 
 1. **Time left = the smaller of** the minutes Warmup reports **and** the minutes at the start less the time passed since. Never below 0.
 2. **The start** is the first reading that shows the override, or the moment Warmup accepts one the plugin sent (`timed` mode).
-3. **A new start** when the reported minutes go up, when the override temperature changes, or when no override ran in the reading before.
+3. (Replaced by point 1 of the [last correction](#leads-brief-of-the-last-correction).) **A new start** when the reported minutes go up, when the override temperature changes, or when no override ran in the reading before.
 4. **0 whenever `runMode` is not `override`.**
 5. The start is kept in `accessory.context` with the time of day, so that a restart does not begin the count again.
 
@@ -977,7 +978,7 @@ CHANGELOG, README, `QA_TESTS.md`, CLAUDE.md. The roadmap and the queue are the o
 2. **Name and date.** The entry is headed `4.0.0-beta.0` for the first beta, dated the day it is tagged. Later betas add to it, and the final release renames it to `4.0.0`.
 3. **Say only what was seen.** The entry names what no thermostat has shown yet, from row G's list as it then stands. A sentence that row G later proves wrong is corrected before the final release.
 4. **README, a short paragraph on the beta,** which is removed again at the final release: install `homebridge-warmup4ie-v2@beta`, expect rough edges, report on GitHub. To go back: set held rooms to Auto, then install `@latest`. After 4.0.0 the `beta` name still points at the last beta, so testers move with `@latest`.
-5. **Use the wording on Frost Protection off** from my [read of the correction](#leads-read-of-the-passs-correction). Then **check every 4.0 sentence** in README, `config.schema.json` and CLAUDE.md against the code as it is after C2, and list any that was wrong. A wrong one in the schema is reported, not changed here.
+5. **Check every 4.0 sentence** in README, `config.schema.json` and CLAUDE.md against the code as it is after C2, and list any that was wrong. A wrong one in the schema is reported, not changed here.
 6. **No version number, tag or date is set in this row** beyond the heading. `npm version` does that, at the owner's word.
 
 **`QA_TESTS.md`**
@@ -1345,15 +1346,52 @@ Security read of `94ffb7d`, built by Sonnet: **accepted.** Nothing has to change
 | Point | Ruling |
 |---|---|
 | 1. New test 2 cannot fail on the old code | Right, and my brief asked for the impossible. The old code never sent it there. Shown failing without its guards is enough |
-| 2. The README sentence on when nothing is sent is not true in two cases | Right, my wording was wrong. New wording below, for [row F](#leads-brief-of-row-f) |
+| 2. The README sentence on when nothing is sent is not true in two cases | Right, my wording was wrong. New wording in the [last correction](#leads-brief-of-the-last-correction) |
 | 3. With an inverted range, a temperature below that "minimum" sent with Heat is dropped | Accepted. No such range has been seen, and Heat then resumes the schedule with a warning, as it does there without a temperature |
 | The two extra tests | Good: each covers a guard that nothing else would notice |
 
-**README,** in place of "When Warmup reports no room in Frost Protection, the plugin sends nothing.":
+**README and CHANGELOG:** the wording is in the [brief of the last correction](#leads-brief-of-the-last-correction). What stood here was still wrong in one case, and is replaced.
 
-> The plugin asks Warmup first, and sends nothing if no room is in Frost Protection. There are two exceptions. It still sends the command if Warmup reports no mode for any room. It also does so if the plugin turned Frost Protection on itself and has not seen Warmup report it since Homebridge started.
+# Lead's sorting of the read of the countdown and the correction
 
-**CHANGELOG,** in place of "and sends nothing when Warmup reports no room in it": "and normally sends nothing when Warmup reports no room in it (the README has the two exceptions)".
+A fresh Claude session read `0e5dc6d` and `94ffb7d`. It accepted the correction, and found the countdown built to its brief but wrong in cases the brief missed.
+
+| Finding | Sorted as |
+|---|---|
+| 1. An override shortened in the app at the same temperature shows the wrong time until it ends | Fault in my brief, which started a new count only when the minutes go up. [Taken](#leads-brief-of-the-last-correction) |
+| 2. The count stays at 0 while an identical override, started unseen, still runs | A known limit. Nothing tells the plugin when the second one began, so any other number would be a guess, and up to its full length too high. The CHANGELOG names it in general words |
+| 3. A reading without the minutes or the temperature starts the count again | Taken. It has not been seen, but Warmup's fields can be empty, and the new rule covers it in the same lines |
+| Two guards of the countdown that no test notices | They go: the new rule does not need them |
+| 4. Frost Protection off is skipped at a stop, in three rare cases | A known limit of going by the last reading shown. It takes a stop within seconds, and the switch shows the true state after the restart |
+| 5. The fallback for another frost name can end holds made in the app, once for each Frost Protection on | A known limit. Without the fallback, a scene could not turn frost off at all under another name |
+| 6. A temperature below a raised minimum, sent on its own to an Off room, replaces the kept one | Taken: one line, and the same comparison as for Heat |
+| Nothing tests that one room is enough for the fallback | Taken |
+| The sentence on when nothing is sent is also untrue just after a Frost Protection on | Right. Taken, in the reader's wording |
+
+# Lead's brief of the last correction
+
+Small. `src/lib/state.js`, `src/lib/hold.js`, their tests, `test/integration/switches.test.js`, README, CHANGELOG, CLAUDE.md. I tried points 1 and 2 in a scratch copy, which was not kept: every existing test passed unchanged.
+
+1. **The countdown starts again whenever the minutes Warmup reports, or the override temperature, differ from the last reading,** up or down, as well as after a reading without an override. Time left = the minutes reported, less the time since they were first reported. Never below 0, and never above the minutes reported. This holds whether Warmup's number stands still, counts down, or moves now and then.
+   - `reported` is no longer kept, as `minutes` is always the last number reported.
+   - Minutes or a temperature that are missing from a reading count as unchanged.
+   - An override sent from HomeKit in `timed` mode starts the count when Warmup accepts it, as now.
+2. **In an Off room a temperature on its own, at or below the minimum, is ignored,** not only one equal to it. Use `isAboveMinimum`, as Heat does. In a room that is not Off nothing changes.
+3. **Wording.**
+   - README: "When Warmup reports no room in Frost Protection, the plugin sends nothing." becomes "When, as far as the plugin can tell, no room is in Frost Protection, it sends nothing."
+   - CHANGELOG, on Frost Protection off: "and sends nothing when Warmup reports no room in it" becomes "and sends nothing when, as far as it can tell, no room is in it".
+   - CHANGELOG, on the time left: remove "and shows whichever is less"; the count also starts again when Warmup's number or the temperature changes. End the entry with: if an identical override is started again without the plugin noticing, it shows too little, down to 0 while the override still runs.
+   - The comment above `startCountdown` and any line on the countdown in CLAUDE.md follow point 1.
+
+**Tests.** No existing one changes. New, 1 to 3 shown failing first:
+
+1. 120 minutes, then 60 at minute 10 at the same temperature. At 1, 30, 50 and 59 minutes after that: 59, 30, 10 and 1.
+2. 60 minutes; at minute 30 a reading without the minutes, at minute 31 a full one: 30, then 29. The same with the temperature missing.
+3. 22° is kept, the minimum goes from 5° to 7°, 5° is sent alone to the Off room, then Heat: 22° is held.
+4. Warmup's number moves only every 15 minutes: 60, 50, 45, 35 and 30 at minutes 0, 10, 15, 25 and 30.
+5. Two rooms, another name for frost: on, one room to Heat, a minute, off: sent. It must fail when "some room" becomes "every room".
+
+**Read by** the session that read the two commits: the diff only. Point 2 decides what a later Heat holds, so I read `hold.js` as well.
 
 ---
 
