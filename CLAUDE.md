@@ -50,7 +50,7 @@ homebridge-warmup4ie-v2/
 │   │   │   ├── retryStart(err, failures)         Schedules the next attempt, unless the login was refused
 │   │   │   ├── reconcileAccessories(rooms)       Diff live vs cached → register/unregister/update deltas
 │   │   │   ├── startPolling()                    setInterval(getStatus + reconcile-if-changed + push); skips while a poll is in flight
-│   │   │   └── shutdown()                        Clear retry + poll timers + unsent temperatures (api 'shutdown' event)
+│   │   │   └── shutdown()                        Clear retry + poll timers + unsent temperatures, end waits (api 'shutdown' event)
 │   │   ├── loadFakeGatoHistory()                Deferred fakegato require — skipped entirely by disableHistory
 │   │   ├── attachAccessoryServices(p, acc, room) Idempotent service setup (Information/Thermostat/TemperatureSensor)
 │   │   ├── bindHandlers(p, acc)                  The .onSet handlers of a tile, for whichever services it has
@@ -60,7 +60,9 @@ homebridge-warmup4ie-v2/
 │   │   ├── resumeForHeat(p, acc)                 Heat in `timed` mode
 │   │   ├── holdForHeat(p, acc)                   Heat in `permanent` mode, with any temperature sent with it
 │   │   ├── handleTargetTemperatureSet            .onSet handler — debounced (300 ms trailing edge)
-│   │   ├── roomNow(p, acc)                       What a write's turn is judged on: last accepted mode, else last reading
+│   │   ├── roomNow(p, acc)                       What a write's turn is judged on: a write under 15 s old, else a reading
+│   │   ├── readForDecision(p, notBefore)         The reading decisions are made on, shared by those made together
+│   │   ├── sendMode(p, acc, mode, write)         A mode write, recorded by what came of it
 │   │   ├── rememberHold(p, room, requestedAt)    Keeps the temperature of a hold a reading shows
 │   │   ├── roomSetChanged(p, rooms)             Cheap add/remove check that gates a poll-tick reconcile
 │   │   ├── enqueueAccessoryWrite(p, acc, task)   Serializes cloud writes per accessory (ordering)
@@ -118,6 +120,8 @@ homebridge-warmup4ie-v2/
 │   │   ├── simulated-warmup.test.js          The simulated Warmup, driven through the real client
 │   │   ├── room-id.test.js                   No per-room call is sent without a room id
 │   │   ├── failed-start.test.js              Refused changes and retries until a start succeeds
+│   │   ├── room-state.test.js                What a write is judged on, and what Heat holds
+│   │   ├── random.test.js                    Seeded random runs against the simulated Warmup
 │   │   ├── poll.test.js                      getStatus refreshes/replaces cache
 │   │   ├── error-recovery.test.js            Failed poll + 401 token-refresh sequence
 │   │   ├── platform-state.test.js            Missing config, failed bootstrap, multi-instance isolation
@@ -156,7 +160,7 @@ homebridge-warmup4ie-v2/
 ## How it runs
 
 1. Homebridge calls `module.exports(homebridge)` → captures HAP types + `platformAccessory` ctor + `uuid` → `registerPlatform("homebridge-warmup4ie-v2", "warmup4ie", warmup4iePlatform, true)` (4th arg = dynamic).
-2. Homebridge instantiates `warmup4iePlatform(log, config, api)`. The constructor reads + clamps config, sets up `this.accessories: Map<UUID, PlatformAccessory>` and `this._unsentTemperatures: Map<UUID, UnsentTemperature[]>` (every temperature whose cloud call has not started; Off, `shutdown()` and a newer temperature all look there), leaves `this.thermostats` (the client) `null` until a start succeeds, and registers `api.on('didFinishLaunching', () => discoverDevices())` plus `api.on('shutdown', () => shutdown())`. It also reads `holdMode` and says in the log which one applies.
+2. Homebridge instantiates `warmup4iePlatform(log, config, api)`. The constructor reads + clamps config, sets up `this.accessories: Map<UUID, PlatformAccessory>` and `this._unsentTemperatures: Map<UUID, UnsentTemperature[]>` (every temperature not yet acted on; Off, `shutdown()` and a newer temperature all look there) and `this._lastModes: Map<UUID, {mode, settledAt}>` (what the last mode write made each room; `null` is unknown), leaves `this.thermostats` (the client) `null` until a start succeeds, and registers `api.on('didFinishLaunching', () => discoverDevices())` plus `api.on('shutdown', () => shutdown())`. It also reads `holdMode` and says in the log which one applies.
 3. For each accessory in Homebridge's on-disk cache, `configureAccessory(accessory)` is called synchronously — we stash it in `this.accessories` keyed by UUID and `bindHandlers` binds its `.onSet` handlers, before login. HAP reports a write to a characteristic with no handler as a success; a bound one refuses while `this.thermostats` is `null`. Services are not set up here (we don't yet know if Warmup still has the room).
 4. After all `configureAccessory` calls, `didFinishLaunching` fires → `discoverDevices()` → `attemptStart()` constructs `new Warmup4IE(this, cb)`. The lib's `_bootstrap` runs `_login` (REST userLogin → token) → `_fetchRooms` (GraphQL `user.owned[].rooms` → normalize → fill `this.room[]`). The token is stored on the instance (`this._token`) and rides as the `warmup-authorization` header on every GraphQL request. A start succeeds only with at least one room: then, and only then, the plugin takes up that client as `this.thermostats`. Anything else is a failed start, and `retryStart` tries again with a new client after `START_RETRY_SECONDS` (30 s, then 1, 2, 4 and 8 minutes, then every 15). Refused credentials (REST `errorCode` 101) are not retried.
 5. `reconcileAccessories(rooms)` diffs live rooms vs `this.accessories`:
@@ -164,9 +168,9 @@ homebridge-warmup4ie-v2/
    - Live but not cached → `new api.platformAccessory(name, uuid)`; attach services; `api.registerPlatformAccessories(plugin, alias, [acc])`.
    - Cached but not live → `api.unregisterPlatformAccessories(plugin, alias, [acc])` + drop from Map.
 6. Polling: single `setInterval` at `refresh` seconds. Each tick: `await thermostats.getStatus()` (GraphQL fetch) → `rooms.forEach(updateAccessoryState)` looks up the accessory by UUID and pushes characteristics + refreshes `accessory.context.room`.
-7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setRoomFixed` in `permanent` mode / `setTargetTemperature` in `timed` mode). Writes to one room go one at a time, and whatever depends on the room's state is decided when the write's turn comes. Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules two read-backs, `REFRESH_AFTER_WRITE_MS` (2 s) and `SECOND_REFRESH_AFTER_WRITE_MS` (15 s) later, through the same `readAndPush()` as the poll; a newer write restarts both. A reading of a room requested before its latest write settled, or less than `STALE_AFTER_WRITE_MS` (1.5 s) after, is ignored for that room (timed with `performance.now()`).
+7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setRoomFixed` in `permanent` mode / `setTargetTemperature` in `timed` mode). Writes to one room go one at a time, and whatever depends on the room's state is decided when the write's turn comes: `roomNow` goes by the last mode write if Warmup accepted it under 15 s ago (`KEEP_HOLD_AFTER_WRITE_MS`), and otherwise by a reading from `readForDecision`, requested now, or up to `SHARED_READING_MS` (2 s) earlier for another room, and after a write not before `STALE_AFTER_WRITE_MS`. Only a temperature alone in `permanent` mode, Heat without a temperature to hold, and `timed` Heat need one. If it fails or lacks the room, nothing is sent. A write that fails or is answered `false` is recorded as unknown. Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules two read-backs, `REFRESH_AFTER_WRITE_MS` (2 s) and `SECOND_REFRESH_AFTER_WRITE_MS` (15 s) later, through the same `readAndPush()` as the poll; a newer write restarts both. A reading of a room requested before its latest write settled, or less than `STALE_AFTER_WRITE_MS` (1.5 s) after, is ignored for that room (timed with `performance.now()`).
 8. Token expiry (HTTP 401, REST code 100/102/103, GraphQL "token"/"auth"/"unauthorized"/"forbidden" message) triggers one re-auth + retry per request via `_authenticatedGraphQL`.
-9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears a waiting start, the poll interval and any unsent temperatures with their timers (avoids zombie callbacks firing after Homebridge has stopped).
+9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears a waiting start, the poll interval and any unsent temperatures with their timers (avoids zombie callbacks firing after Homebridge has stopped). The write queues stay: what is in them is still sent, in order, and nothing is read for it.
 
 ## API client cheat sheet
 
@@ -287,23 +291,28 @@ behaviour). It changes behaviour for existing users, hence a major.
 
 - **Chosen temperature:** the first of a temperature sent with Heat, the
   temperature of a running override, the last one chosen for the room, and
-  Warmup's `comfortTemp`. All but the first count only inside the room's range.
-  With none, Heat resumes the schedule and logs a warning.
-- **Kept temperature:** `accessory.context.chosenTemp`, in tenths. Set by an
-  accepted hold, by a temperature sent alone to an Off room, and by a reading that
-  shows a hold and was requested at least 15 s after the last write to the room.
-  It survives Auto. The room's minimum sent alone to an Off room is ignored.
-- **State:** the last mode Warmup accepted from the plugin counts until a reading
-  that is not stale replaces it.
+  Warmup's `comfortTemp`. All but the first count only inside the room's range,
+  and the room's minimum counts in none of them. With none, Heat resumes the
+  schedule and logs a warning.
+- **Kept temperature:** `accessory.context.chosenTemp`, in tenths. Set when a
+  hold is sent, whether or not Warmup confirms it, by a temperature sent alone to
+  an Off room, and by a reading that shows a hold and was requested at least 15 s
+  after the last write to the room. Never the room's minimum. It survives Auto.
+  The minimum sent alone to an Off room is ignored.
+- **State:** a mode write Warmup accepted under 15 s ago counts, whatever a
+  reading says; otherwise a reading requested for the decision (see "How it runs",
+  point 7). With no mode reported, Heat still holds (`timed`: resumes the
+  schedule) and a temperature alone is refused.
 - **One request:** every mode is queued at once. Off and Auto drop the room's
   unsent temperatures, and any arriving within 300 ms; Heat takes them into its
   own write.
 
 `timed` mode sends what 3.x sends, except that Off beats a temperature and Heat
-acts on the last change made.
+goes by what the room is doing now.
 
-**Not built:** what Frost Protection and Vacation do to the plugin's record of a
-room's mode (the next reading corrects it); "until next heating period".
+**Not built:** Frost Protection and Vacation leave the plugin's record of a
+room's mode alone, so a write under 15 s old is still believed after a switch;
+"until next heating period".
 
 **Gate, passed on 2026-12-22** ([results](.agents/handoffs/permanent-hold.md#write-test-2026-12-22),
 one room): `deviceFixed` holds in Warmup, and the wall thermostat went on showing
@@ -343,7 +352,7 @@ version.
 | HomeKit value | `permanent` (default) | `timed` |
 |---|---|---|
 | `0` (Off) | `setRoomOff(roomId)` — GraphQL `deviceOff(lid, rid)`. Per-room since v3.0; was location-wide in v2 | The same |
-| `1` (Heat) | `setRoomFixed` with the chosen temperature; nothing on a room already held; `setRoomAuto` if there is no temperature to hold | Nothing if in `fixed`/`override`, otherwise `setRoomAuto` |
+| `1` (Heat) | `setRoomFixed` with the chosen temperature, never the minimum; nothing on a room already held; `setRoomAuto` if there is no temperature to hold | Nothing if in `fixed`/`override`, otherwise `setRoomAuto` |
 | `3` (Auto) | `setRoomAuto` (resume schedule) | The same |
 
 Off wins over a temperature sent with it: one still waiting is dropped, and so is one arriving within 300 ms, unless Heat or Auto ends that window. In `permanent` mode Auto does the same.
@@ -546,6 +555,8 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/integration/room-id.test.js` | Each per-room call with no usable room id sends nothing and rejects |
 | `test/simulated-homebridge.js` | A minimal Homebridge for running the platform with the real client. Like HAP, it reports a write to a characteristic with no handler as a success |
 | `test/integration/failed-start.test.js` | Changes are refused until a start succeeds; the retry waits; refused credentials; `shutdown()` |
+| `test/integration/room-state.test.js` | What a write is judged on (the last write or a reading), shared readings, readings that fail, what Heat holds, and stopping |
+| `test/integration/random.test.js` | 1000 random runs from fixed seeds; a run that breaks a rule is printed with its steps. `RANDOM_SEED=n` runs one alone |
 | `tools/probe-fields.js` | Maintainer-only. Probes candidate GraphQL fields against a real account, one field group per query so a gateway rejection isolates itself. Produced the 2026-08-28 field survey. Excluded from the npm tarball. |
 | `docs/research/permanent-hold.md` | Research behind the 4.0 permanent hold and display settings. Excluded from the npm tarball. |
 | `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness, the lock query and an override running out on one room, then restores it. Excluded from the npm tarball. |

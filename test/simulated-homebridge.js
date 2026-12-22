@@ -138,12 +138,44 @@ function simulatedHomebridge() {
   return api;
 }
 
-// A fresh copy of the plugin, registered with a fresh simulated Homebridge.
-function loadPlugin() {
-  jest.resetModules();
+// The plugin registered with a fresh simulated Homebridge: a fresh copy of it
+// too, unless a test starts it many times over.
+function loadPlugin({ fresh = true } = {}) {
+  if (fresh) jest.resetModules();
   const api = simulatedHomebridge();
   require('../src/index.js')(api);
   return api;
 }
 
-module.exports = { loadPlugin, Service, Characteristic };
+// The plugin started, with what a test does to it. Install the simulated Warmup
+// and Jest's fake timers first. A write is made at once, so writes made in one
+// step arrive as those of one HomeKit request do, and its promise is what the
+// caller was told: 'success' or the HAP status.
+async function runPlugin(config = {}, options) {
+  const api = loadPlugin(options);
+  const log = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+  const platform = new api.Platform(log, { username: 'u', password: 'p', disableHistory: true, ...config }, api);
+  api.emit('didFinishLaunching');
+  await jest.advanceTimersByTimeAsync(0);
+
+  const tile = (roomId) => platform.accessories.get(`UUID(warmup4ie:${roomId})`);
+  const thermostat = (roomId, type) => tile(roomId).getService(Service.Thermostat).getCharacteristic(type);
+  const switchOf = (kind) => platform.accessories.get(`UUID(warmup4ie:${kind}:${LOCATION_ID})`)
+    .getService(Service.Switch).getCharacteristic(Characteristic.On);
+  const told = (written) => written.then(() => 'success', (err) => err.status);
+
+  return {
+    platform,
+    log,
+    tile,
+    thermostat,
+    switchOf,
+    mode: (roomId, value) => told(thermostat(roomId, Characteristic.TargetHeatingCoolingState).write(value)),
+    temperature: (roomId, value) => told(thermostat(roomId, Characteristic.TargetTemperature).write(value)),
+    lock: (roomId, value) => told(tile(roomId).getService(Service.LockMechanism)
+      .getCharacteristic(Characteristic.LockTargetState).write(value)),
+    flip: (kind, value) => told(switchOf(kind).write(value))
+  };
+}
+
+module.exports = { loadPlugin, runPlugin, Service, Characteristic };

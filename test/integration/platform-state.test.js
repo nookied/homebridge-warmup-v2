@@ -1796,18 +1796,23 @@ describe('warmup4ie dynamic platform', () => {
       }
 
       test.each([
-        { name: 'a temperature still waiting', change: (platform) => setpointOf(platform, FIRST)._invokeSet(21) },
-        { name: 'a mode already accepted', change: (platform) => modeOf(platform, FIRST)._invokeSet(0) }
-      ])('keeps the room for $name, until the next reading', async ({ change }) => {
+        {
+          name: 'a temperature still waiting',
+          change: (platform) => setpointOf(platform, FIRST)._invokeSet(21),
+          told: -70402            // the reading it is decided on no longer has the room
+        },
+        { name: 'a mode already accepted', change: (platform) => modeOf(platform, FIRST)._invokeSet(0), told: 'answered' }
+      ])('keeps the room for $name, until the next reading', async ({ change, told }) => {
         const platform = await launched();
         const accessory = accessoryFor(platform, FIRST);
-        const { written } = await leftOutDuring(platform, () => change(platform));
+        const { written } = await leftOutDuring(platform, () => change(platform)
+          .then(() => 'answered', (err) => err.status));
 
         expect(accessoryFor(platform, FIRST)).toBe(accessory);
         expect(api.calls.unregister).not.toContain(accessory);
 
         await advance(SLIDER_DEBOUNCE_MS + REFRESH_AFTER_WRITE_MS);
-        await written;
+        await expect(written).resolves.toBe(told);
         expect(accessoryFor(platform, FIRST)).toBeUndefined();
         expect(api.calls.unregister).toContain(accessory);
       });
@@ -2415,7 +2420,8 @@ describe('warmup4ie dynamic platform', () => {
 
           // HomeKit holds the number it wrote until the room is read back.
           await advance(REFRESH_AFTER_WRITE_MS);
-          expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+          // One reading to decide on, and the read-back.
+          expect(clients[0].getStatus).toHaveBeenCalledTimes(2);
           expect(setpoint.updateValue).toHaveBeenLastCalledWith(5);
 
           await choose(platform, HEAT);
@@ -2463,6 +2469,7 @@ describe('warmup4ie dynamic platform', () => {
         await settle();
         expect(sent).toEqual([]);                       // waits its turn
         end(off);
+        await advance(STALE_AFTER_WRITE_MS);            // a refused Off leaves the room to be read
 
         await expect(turnedOff).resolves.toBe(outcome);
         await expect(temperature).resolves.toBeUndefined();
@@ -2532,7 +2539,7 @@ describe('warmup4ie dynamic platform', () => {
         expect(sent).toEqual(['hold 22', 'hold 22']);
       });
 
-      test('a rejected write leaves what the room was doing as it was, and keeps nothing', async () => {
+      test('a rejected write keeps the temperature asked for, and the next Heat reads the room first', async () => {
         const platform = await launchedOn({ runMode: 'schedule' });
         const sent = recordWrites();
         clients[0].setRoomFixed.mockImplementationOnce(timeout);
@@ -2540,9 +2547,14 @@ describe('warmup4ie dynamic platform', () => {
         const outcome = set(platform, 22).then(() => 'accepted', (err) => err.status);
         await settle();
         await expect(outcome).resolves.toBe(-70408);
-        await choose(platform, HEAT);                   // still on its schedule
+        clients[0].getStatus.mockClear();
 
-        expect(sent).toEqual(['hold 20']);
+        const heat = choose(platform, HEAT);
+        await advance(STALE_AFTER_WRITE_MS);
+        await heat;
+
+        expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+        expect(sent).toEqual(['hold 22']);
       });
 
       test.each([
@@ -2785,6 +2797,7 @@ describe('warmup4ie dynamic platform', () => {
         await flush();                                  // refused, so still on its override
         const written = Promise.all(both(platform, 'temperature first', HEAT, 22));
         await settle();
+        await advance(STALE_AFTER_WRITE_MS);            // the refused Off leaves the room to be read
 
         await expect(off).resolves.toBe(-70408);
         await written;

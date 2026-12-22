@@ -41,12 +41,16 @@ const SLIDER_DEBOUNCE_MS = 300;
 const REFRESH_AFTER_WRITE_MS = 2000;
 const SECOND_REFRESH_AFTER_WRITE_MS = 15000;
 // Warmup can report the old state for a moment after it accepts a write, so a
-// reading of the room requested sooner than this is not shown. Must stay shorter
-// than REFRESH_AFTER_WRITE_MS, or the first read-back would not count.
+// reading of the room requested sooner than this is neither shown nor decided
+// from. Must stay shorter than REFRESH_AFTER_WRITE_MS, or the first read-back
+// would not count.
 const STALE_AFTER_WRITE_MS = 1500;
-// How long after a write to the room a reading must be requested before a hold
-// in it counts as chosen: until then it may still carry the previous target.
+// For this long after a write to the room, the write is believed over a reading:
+// a decision goes by the mode it made, and a hold in a reading does not count as
+// chosen, as it may still carry the previous target.
 const KEEP_HOLD_AFTER_WRITE_MS = 15000;
+// The oldest reading one room's decision shares with another's.
+const SHARED_READING_MS = 2000;
 const HOLD_MODES = ['permanent', 'timed'];
 const DEFAULT_REFRESH_SECONDS = 60;
 const MIN_REFRESH_SECONDS = 30;
@@ -228,9 +232,13 @@ function warmup4iePlatform(log, config = {}, api) {
   // Map<UUID, {mode, write, timer}> — rooms given a mode that drops a
   // temperature within the last SLIDER_DEBOUNCE_MS. See openDropWindow.
   this._dropWindows = new Map();
-  // Map<UUID, runMode> — the mode of the last write Warmup accepted for each
-  // room, until a reading that is not stale replaces it. See roomNow.
-  this._acceptedModes = new Map();
+  // Map<UUID, {mode, settledAt}> — what the last mode write to each room made it,
+  // and when that write settled. A null mode is unknown. See roomNow.
+  this._lastModes = new Map();
+  // {requestedAt, rooms} — the reading that decisions made together share, and
+  // the releases of those waiting to take one. See readForDecision.
+  this._sharedReading = null;
+  this._pauses = new Set();
   // Map<UUID, {temperatures, written}> — a Heat that a temperature sent with it
   // can still join. See holdForHeat.
   this._openHeats = new Map();
@@ -372,7 +380,7 @@ warmup4iePlatform.prototype = {
         this.accessories.delete(accUuid);
         this._writeChains.delete(accUuid);
         this._roomWrites.delete(accUuid);
-        this._acceptedModes.delete(accUuid);
+        this._lastModes.delete(accUuid);
       }
     }
     if (stale.length) {
@@ -473,7 +481,9 @@ warmup4iePlatform.prototype = {
     }
     for (const dropWindow of this._dropWindows.values()) clearTimeout(dropWindow.timer);
     this._dropWindows.clear();
-    this._writeChains.clear();
+    // The queues stay: what is already in them is still sent, in order. A
+    // decision waiting to read its room goes on at once, without reading.
+    this._pauses.forEach((release) => release());
     this._pollInFlight = false;
   }
 };
@@ -697,18 +707,17 @@ function updateAccessoryState(platform, room) {
   showReading(platform, accessory, room);
 }
 
-// A reading that is shown also replaces what the plugin last sent.
 function showReading(platform, accessory, room) {
   accessory.context.room = room;
-  platform._acceptedModes.delete(accessory.UUID);
   pushRoomState(accessory, room);
 }
 
 // A hold that a reading shows, set here or in the Warmup app, is the room's last
-// chosen temperature.
+// chosen temperature. One at the minimum is not: Heat never holds that.
 function rememberHold(platform, room, requestedAt) {
   const accessory = platform.accessories.get(uuidForRoom(room.roomId));
   if (!accessory || room.runMode !== 'fixed' || !isInRange(room.targetTemp, room)) return;
+  if (room.targetTemp === room.minTemp) return;
   const writes = platform._roomWrites.get(accessory.UUID);
   if (writes && requestedAt - writes.settledAt < KEEP_HOLD_AFTER_WRITE_MS) return;
   accessory.context.chosenTemp = room.targetTemp;
@@ -832,8 +841,8 @@ async function handleTargetHeatingCoolingSet(platform, accessory, value) {
 // Timed mode: Heat leaves an override or a hold alone and otherwise resumes the
 // schedule. It is judged at its turn, so it acts on the last change made.
 function resumeForHeat(platform, accessory) {
-  return enqueueAccessoryWrite(platform, accessory, () => {
-    const { runMode } = roomNow(platform, accessory);
+  return enqueueAccessoryWrite(platform, accessory, async () => {
+    const { runMode } = await roomNow(platform, accessory);
     if (runMode === 'fixed' || runMode === 'override') return undefined;
     return sendSchedule(platform, accessory);
   });
@@ -843,7 +852,7 @@ function resumeForHeat(platform, accessory) {
 // the room's unsent temperatures with it. Together they are one hold.
 async function holdForHeat(platform, accessory) {
   const taken = takeUnsentTemperatures(platform, accessory.UUID);
-  const temperatures = taken.map((entry) => toTenths(entry.value));
+  const temperatures = taken.flatMap((entry) => [...entry.replaced, entry.value]).map(toTenths);
   const written = enqueueAccessoryWrite(platform, accessory, () =>
     sendHeat(platform, accessory, temperatures));
   taken.forEach((entry) => answerWith(entry, written));
@@ -858,12 +867,29 @@ async function holdForHeat(platform, accessory) {
   return written;
 }
 
-// What the room is doing, asked at a write's turn: the last mode Warmup accepted
-// from here when that is newer than the last reading shown.
-function roomNow(platform, accessory) {
-  const room = accessory.context.room || {};
+// What the room is doing, asked at a write's turn: what the plugin's last write
+// made it, if Warmup accepted that less than 15 s ago, and otherwise what a
+// reading requested now says. `runMode` is null when that is not known.
+async function roomNow(platform, accessory) {
+  const cached = accessory.context.room || {};
+  const written = recentMode(platform, accessory.UUID);
+  if (written) return roomFor(accessory, cached, written);
+
+  const last = platform._lastModes.get(accessory.UUID);
+  const reading = await readForDecision(platform,
+    last ? last.settledAt + STALE_AFTER_WRITE_MS : -Infinity);
+  if (!reading) return roomFor(accessory, cached, null);      // Homebridge is stopping
+
+  const room = reading.rooms.find((other) => other.roomId === accessory.context.roomId);
+  if (!room) throw new Error('Warmup no longer reports this room, so nothing was sent');
+  rememberHold(platform, room, reading.requestedAt);
+  return roomFor(accessory, room, room.runMode || null);
+}
+
+// A room as ./lib/hold.js takes it.
+function roomFor(accessory, room, runMode) {
   return {
-    runMode: platform._acceptedModes.get(accessory.UUID) || room.runMode,
+    runMode,
     minTemp: room.minTemp,
     maxTemp: room.maxTemp,
     overrideTemp: room.overrideTemp,
@@ -872,36 +898,112 @@ function roomNow(platform, accessory) {
   };
 }
 
-// The writes, each recording what Warmup accepted.
-async function sendOff(platform, accessory) {
-  await platform.thermostats.setRoomOff(accessory.context.roomId);
-  platform._acceptedModes.set(accessory.UUID, 'off');
+// The mode the last write made the room, while that write is still believed.
+function recentMode(platform, accessoryUuid) {
+  const last = platform._lastModes.get(accessoryUuid);
+  return last && performance.now() - last.settledAt < KEEP_HOLD_AFTER_WRITE_MS ? last.mode : null;
 }
 
-async function sendSchedule(platform, accessory) {
-  await platform.thermostats.setRoomAuto(accessory.context.roomId);
-  platform._acceptedModes.set(accessory.UUID, 'schedule');
+// A reading for a decision, requested no earlier than `notBefore`. Decisions
+// made at the same moment share one, so a scene costs one reading. Null when
+// Homebridge is stopping, as nothing is read then.
+async function readForDecision(platform, notBefore) {
+  await pauseUntil(platform, notBefore);
+  if (platform._stopped) return null;
+
+  const now = performance.now();
+  let reading = platform._sharedReading;
+  if (!reading || reading.requestedAt < Math.max(notBefore, now - SHARED_READING_MS)) {
+    const taken = { requestedAt: now, rooms: platform.thermostats.getStatus() };
+    // A reading that failed is not handed to a later decision.
+    taken.rooms.catch(() => {
+      if (platform._sharedReading === taken) platform._sharedReading = null;
+    });
+    platform._sharedReading = reading = taken;
+  }
+  return { requestedAt: reading.requestedAt, rooms: await reading.rooms };
 }
 
-async function sendOverride(platform, accessory, celsius) {
-  await platform.thermostats.setTargetTemperature(accessory.context.roomId, celsius);
-  platform._acceptedModes.set(accessory.UUID, 'override');
+// Resolves once performance.now() reaches `time`, or at shutdown().
+function pauseUntil(platform, time) {
+  const wait = time - performance.now();
+  if (wait <= 0 || platform._stopped) return undefined;
+  return new Promise((resolve) => {
+    const release = () => {
+      clearTimeout(timer);
+      platform._pauses.delete(release);
+      resolve();
+    };
+    const timer = setTimeout(release, Math.ceil(wait));
+    platform._pauses.add(release);
+  });
 }
 
-async function sendHold(platform, accessory, temperature) {
-  await platform.thermostats.setRoomFixed(accessory.context.roomId, temperature / 10);
-  platform._acceptedModes.set(accessory.UUID, 'fixed');
-  accessory.context.chosenTemp = temperature;
+function recordMode(platform, accessoryUuid, mode) {
+  platform._lastModes.set(accessoryUuid, { mode, settledAt: performance.now() });
 }
 
-// Permanent mode's Heat at its turn: at most one write.
+// Warmup answers a write with { deviceOff: true } and the like. What false means
+// has never been seen.
+function answeredFalse(answer) {
+  return Object.values(answer || {}).includes(false);
+}
+
+// One mode write to a room, recorded by what came of it: a write that failed for
+// any reason, or was answered false, leaves the mode unknown.
+async function sendMode(platform, accessory, mode, write) {
+  let made = null;
+  try {
+    if (answeredFalse(await write())) {
+      platform.log.warn('%s: Warmup answered false to the change, so it is not known whether it was made',
+        accessory.displayName);
+    } else {
+      made = mode;
+    }
+  } finally {
+    recordMode(platform, accessory.UUID, made);
+  }
+}
+
+function sendOff(platform, accessory) {
+  return sendMode(platform, accessory, 'off', () =>
+    platform.thermostats.setRoomOff(accessory.context.roomId));
+}
+
+function sendSchedule(platform, accessory) {
+  return sendMode(platform, accessory, 'schedule', () =>
+    platform.thermostats.setRoomAuto(accessory.context.roomId));
+}
+
+function sendOverride(platform, accessory, celsius) {
+  return sendMode(platform, accessory, 'override', () =>
+    platform.thermostats.setTargetTemperature(accessory.context.roomId, celsius));
+}
+
+function sendHold(platform, accessory, temperature, room) {
+  // Kept when it is asked for, not when it is accepted: a hold that seems to
+  // fail may have taken effect. The minimum is never kept, as Heat never holds it.
+  if (temperature !== room.minTemp) accessory.context.chosenTemp = temperature;
+  return sendMode(platform, accessory, 'fixed', () =>
+    platform.thermostats.setRoomFixed(accessory.context.roomId, temperature / 10));
+}
+
+// Permanent mode's Heat at its turn: at most one write. The room's minimum does
+// not count as a temperature sent with it.
 async function sendHeat(platform, accessory, temperatures) {
-  const decision = decide('heat', temperatures, roomNow(platform, accessory));
+  const cached = accessory.context.room || {};
+  // With a temperature to hold, the room need not be looked at.
+  const room = temperatures.some((temperature) => temperature !== cached.minTemp)
+    ? roomFor(accessory, cached, null)
+    : await roomNow(platform, accessory);
+
+  const decision = decide('heat', temperatures.filter((temperature) => temperature !== room.minTemp), room);
   if (decision.write === 'hold') {
-    await sendHold(platform, accessory, decision.temperature);
+    await sendHold(platform, accessory, decision.temperature, room);
   } else if (decision.write === 'schedule') {
     platform.log.warn(
-      '%s has no temperature to hold (no chosen or comfort temperature inside its range): resuming the schedule',
+      '%s has no temperature to hold (no chosen or comfort temperature inside its range and above its minimum): '
+      + 'resuming the schedule',
       accessory.displayName
     );
     await sendSchedule(platform, accessory);
@@ -909,26 +1011,40 @@ async function sendHeat(platform, accessory, temperatures) {
 }
 
 // Permanent mode's temperature at its turn: a hold, or only remembered when the
-// room is Off.
-async function sendTemperatureAlone(platform, accessory, celsius) {
-  const decision = decide(null, [toTenths(celsius)], roomNow(platform, accessory));
+// room is Off. `claim` takes it off the record, and is false when Off, Auto, Heat
+// or shutdown() has taken it; `entry.taken` then ends the wait for the reading.
+async function sendTemperatureAlone(platform, accessory, entry, claim) {
+  let room;
+  try {
+    room = await Promise.race([roomNow(platform, accessory), entry.taken]);
+  } catch (err) {
+    if (!claim()) return;
+    throw err;
+  }
+  if (!claim()) return;
+  if (!room.runMode) {
+    throw new Error('Warmup reports no mode for this room, so the temperature was not sent');
+  }
+
+  const decision = decide(null, [toTenths(entry.value)], room);
   if (decision.write === 'hold') {
-    await sendHold(platform, accessory, decision.temperature);
+    await sendHold(platform, accessory, decision.temperature, room);
   } else if (decision.keep !== undefined) {
     accessory.context.chosenTemp = decision.keep;
-    platform.log.debug('%s is off: keeping %s° for the next Heat', accessory.displayName, celsius);
+    platform.log.debug('%s is off: keeping %s° for the next Heat', accessory.displayName, entry.value);
   }
 }
 
-// A temperature is on the room's record from here until its cloud call starts,
-// Off or Auto drops it, Heat takes it, or shutdown() rejects it. Whatever goes on
-// after a wait first checks that the entry is still there, at the stage it was
-// left in:
+// A temperature is on the room's record from here until it is acted on (sent, or
+// kept for the next Heat), Off or Auto drops it, Heat takes it, or shutdown()
+// rejects it. Whatever goes on after a wait first checks that the entry is still
+// there, at the stage it was left in:
 //
 //   'deciding'  arrived just after Off or Auto; about to be dropped or start its
 //               wait
 //   'waiting'   in the trailing-edge debounce; a newer value restarts it
-//   'queued'    wait over; behind another write to the room
+//   'queued'    wait over; behind another write to the room, or its room being
+//               read
 //
 // Only the newest entry can be at one of the first two stages.
 function handleTargetTemperatureSet(platform, accessory, value) {
@@ -944,6 +1060,10 @@ function handleTargetTemperatureSet(platform, accessory, value) {
 
   const newest = (platform._unsentTemperatures.get(accessory.UUID) || []).at(-1);
   if (newest && newest.stage !== 'queued') {
+    // A Heat in this same request may still want the value replaced here.
+    // HAP-NodeJS starts every handler of a request before any of them goes on.
+    newest.replaced.push(newest.value);
+    Promise.resolve().then(() => { newest.replaced.length = 0; });
     newest.value = value;
     if (newest.stage === 'waiting') startTemperatureWait(platform, accessory, newest);
     return newest.promise;
@@ -959,11 +1079,15 @@ function handleTargetTemperatureSet(platform, accessory, value) {
 }
 
 function addUnsentTemperature(platform, accessoryUuid, value) {
-  const entry = { value, stage: 'deciding', timer: null, promise: null, resolve: null, reject: null };
+  const entry = {
+    value, replaced: [], stage: 'deciding', timer: null,
+    promise: null, resolve: null, reject: null, taken: null, abandon: null
+  };
   entry.promise = new Promise((resolve, reject) => {
     entry.resolve = resolve;
     entry.reject = reject;
   });
+  entry.taken = new Promise((resolve) => { entry.abandon = resolve; });
   const unsent = platform._unsentTemperatures.get(accessoryUuid);
   if (unsent) unsent.push(entry);
   else platform._unsentTemperatures.set(accessoryUuid, [entry]);
@@ -986,7 +1110,10 @@ function removeUnsentTemperature(platform, accessoryUuid, entry) {
 function takeUnsentTemperatures(platform, accessoryUuid) {
   const unsent = platform._unsentTemperatures.get(accessoryUuid) || [];
   platform._unsentTemperatures.delete(accessoryUuid);
-  unsent.forEach((entry) => clearTimeout(entry.timer));
+  unsent.forEach((entry) => {
+    clearTimeout(entry.timer);
+    entry.abandon();
+  });
   return unsent;
 }
 
@@ -1000,16 +1127,21 @@ async function sendTemperature(platform, accessory, entry) {
   if (!isUnsentAt(platform, accessory.UUID, entry, 'waiting')) return;
   entry.stage = 'queued';
   let started = false;
+  // Takes it off the record, just before it is acted on. False when a mode or
+  // shutdown() took it first, and so answers its callers.
+  const claim = () => {
+    if (!isUnsentAt(platform, accessory.UUID, entry, 'queued')) return false;
+    removeUnsentTemperature(platform, accessory.UUID, entry);
+    started = true;
+    return true;
+  };
   try {
     await enqueueAccessoryWrite(platform, accessory, () => {
-      // A mode or shutdown() took it and answers its callers. This must not wait
-      // for that mode, which is queued behind it.
+      // This must not wait for a mode that took it, which is queued behind it.
       if (!isUnsentAt(platform, accessory.UUID, entry, 'queued')) return undefined;
-      removeUnsentTemperature(platform, accessory.UUID, entry);
-      started = true;
-      return platform.holdMode === 'timed'
-        ? sendOverride(platform, accessory, entry.value)
-        : sendTemperatureAlone(platform, accessory, entry.value);
+      if (platform.holdMode !== 'timed') return sendTemperatureAlone(platform, accessory, entry, claim);
+      claim();
+      return sendOverride(platform, accessory, entry.value);
     });
     if (started) entry.resolve();
   } catch (err) {

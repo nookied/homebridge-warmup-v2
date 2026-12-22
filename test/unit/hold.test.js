@@ -83,8 +83,15 @@ describe('the temperature Heat holds', () => {
     }
   );
 
-  test.each([50, 300])('%s, on the edge of the range, counts', (temperature) => {
+  test.each([300])('%s, on the edge of the range, counts', (temperature) => {
     expect(decide('heat', [], room('schedule', { comfortTemp: temperature }))).toEqual(hold(temperature));
+  });
+
+  test('the minimum does not count, whether overridden, kept or comfort', () => {
+    expect(decide('heat', [], room('override', { overrideTemp: 50, chosenTemp: 220 }))).toEqual(hold(220));
+    expect(decide('heat', [], room('schedule', { chosenTemp: 50 }))).toEqual(hold(200));
+    expect(decide('heat', [], room('schedule', { comfortTemp: 50 })))
+      .toEqual({ write: 'schedule', nothingToHold: true });
   });
 
   test.each([

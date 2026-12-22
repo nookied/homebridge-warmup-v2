@@ -56,9 +56,10 @@ function decide(mode, temperatures, room) {
   if (asked !== undefined) return { write: 'hold', temperature: asked };
   if (state === 'held') return { write: null };
 
-  // `overrideTemp` outlives its override, so it counts only while one runs.
+  // `overrideTemp` outlives its override, so it counts only while one runs. The
+  // minimum is not a choice wherever it comes from: it is what an Off tile shows.
   const chosen = [state === 'override' ? room.overrideTemp : null, room.chosenTemp, room.comfortTemp]
-    .find((temperature) => isInRange(temperature, room));
+    .find((temperature) => isInRange(temperature, room) && temperature !== room.minTemp);
   return chosen === undefined
     ? { write: 'schedule', nothingToHold: true }
     : { write: 'hold', temperature: chosen };

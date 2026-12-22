@@ -26,7 +26,17 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   - Auto resumes the schedule and drops a temperature sent with it, as Off does.
   - Heat and a temperature sent together are one request to Warmup, a permanent
     hold.
+  - **The room's minimum, usually 5 °C, is never what Heat holds**, whether it
+    arrives with Heat, was chosen for the room before, or comes from an override
+    or the comfort temperature.
   - The room query now also asks for the room's comfort temperature.
+- **The plugin asks Warmup what a room is doing before it acts on it:** before a
+  temperature on its own or Heat without one in `permanent` mode, and before
+  Heat in `timed` mode, unless it changed the room itself less than 15 seconds
+  earlier. It used to go by the last poll, so a room turned off in the Warmup app
+  since then could be switched on. If Warmup cannot be read, nothing is sent and
+  Home shows an error. If Warmup reports no mode for a room, a temperature on its
+  own is refused.
 - **Going back to 3.x does not release held rooms.** Set them to Auto first.
 - **In both modes, Heat acts on the last change made.** It was judged from the
   last reading, so Heat soon after Off in a room that had an override sent
@@ -50,6 +60,15 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   that the Element Wi-Fi accepts the command but does not lock its screen.
   That has not been checked with the corrected command, so try the lock on
   your thermostat before you rely on it.
+- **A change that seemed to fail no longer misleads the next one.** A change can
+  fail and still have been made. The plugin went by what it had seen before, so
+  Heat could send nothing and Home be told it was done. After a failure it now
+  reads the room first.
+- **Warmup answering `false` to a change** is now logged as a warning, and the
+  room is read before the next decision. Home still shows success, as before:
+  what `false` means has not been seen.
+- **Stopping Homebridge no longer empties the queues of changes**, so a change
+  made while it stops cannot overtake one still waiting.
 - **A tile now follows a change within seconds, and an older reading no longer
   undoes it.** The plugin reads Warmup back about 2 seconds after a change to a
   room, successful or not, and again about 15 seconds after it, each time once

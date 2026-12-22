@@ -188,12 +188,31 @@ In `permanent` mode **Heat** holds the first of these that exists:
 
 1. a temperature sent with it;
 2. the temperature of an override running now, such as a boost started in the Warmup app;
-3. the last temperature chosen for the room — held from HomeKit, sent to it while it was Off, or seen held in the Warmup app;
+3. the last temperature chosen for the room — asked for from HomeKit, sent to it while it was Off, or seen held in the Warmup app;
 4. the room's comfort temperature in Warmup.
 
-If none of them is inside the room's temperature range, Heat resumes the schedule and the log says why. The last chosen temperature is saved with Homebridge's accessory cache; after a crash, or if the cache is cleared, Heat may hold an older one or the comfort temperature.
+The room's minimum, usually 5 °C, never counts as any of these: it is what an Off tile shows, so a scene saved while a tile showed Off would otherwise hold it. Set on its own in a heated room, it is held like any other temperature.
+
+If none of them is inside the room's temperature range and above its minimum, Heat resumes the schedule and the log says why. The last chosen temperature is saved with Homebridge's accessory cache; after a crash, or if the cache is cleared, Heat may hold an older one or the comfort temperature.
 
 **Off** wins over a temperature sent with it: a temperature still waiting to be sent when Off arrives is dropped. So is one that arrives within 300 ms after Off, unless Heat or Auto has been chosen again. In `permanent` mode **Auto** drops temperatures the same way.
+
+### When the plugin asks Warmup first
+
+A tile can be a polling interval old, and a room can be changed in the Warmup app or on the wall in between. So before a change that depends on what the room is doing, the plugin asks Warmup:
+
+| `holdMode` | What looks first |
+|---|---|
+| `permanent` | A temperature on its own, and Heat without a temperature |
+| `timed` | Heat |
+
+- It does not ask when it changed the room itself less than 15 seconds ago: it goes by that change.
+- Rooms changed together share one reading.
+- After a change that failed, or that Warmup answered with `false`, it asks again, no sooner than 1.5 seconds later. A change that failed may still have been made.
+- **If Warmup cannot be read**, or no longer lists the room, nothing is sent, the Home app shows an error and the log says why.
+- If Warmup reports no mode for a room, a temperature on its own is refused with an error. Heat still holds a temperature (`timed`: resumes the schedule).
+
+A change made on the wall thermostat has taken up to a minute to reach Warmup, so one made just before may not be seen.
 
 ### Rooms sync without a restart (since v3.12)
 Add or delete a room in the MyHeating app and it appears or disappears in
@@ -224,10 +243,11 @@ Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstre
 - **A temperature alone no longer heats a room that is Off.** It is kept for the next Heat, so add Heat to any scene or automation that relied on the temperature alone.
 - **Heat no longer resumes the schedule** — use Auto for that. In a room where nothing has been chosen yet, Heat holds the room's comfort temperature.
 - An override already running finishes on its own timer.
+- A temperature on its own, and Heat, can take a moment longer: the plugin first [asks Warmup](#when-the-plugin-asks-warmup-first) what the room is doing, and shows an error if it cannot.
 - Accessories, services and names are unchanged.
 - **Going back to 3.x does not release held rooms.** Set them to Auto first, or release them in the MyHeating app.
 
-To keep temperature changes timed, set `"holdMode": "timed"`. Two things differ from 3.x there too: Off wins over a temperature sent with it, and Heat acts on the last change made, even before the next reading arrives.
+To keep temperature changes timed, set `"holdMode": "timed"`. Two things differ from 3.x there too: Off wins over a temperature sent with it, and Heat goes by what the room is doing now, not by the last poll.
 
 ## Migration
 
@@ -252,7 +272,7 @@ You're still on `homebridge-warmup4ie@0.0.14` or older. Uninstall it (`sudo npm 
 On `homebridge-warmup4ie@0.1.0` or `0.1.1`? That version has the broken `setRoomOff` body. Switch to this fork.
 
 ### "Not Responding" in Home app after a control action
-The Warmup API rejected the call (e.g. invalid credentials, expired token, server error). Check the Homebridge log for `Warmup API: ...` errors. A change is also refused while the plugin has not managed to start (see [If the start fails](#if-the-start-fails)). This plugin surfaces API-level errors instead of swallowing them; that's intentional — the original plugin would silently report success.
+The Warmup API rejected the call (e.g. invalid credentials, expired token, server error). Check the Homebridge log for `Warmup API: ...` errors. A change is also refused while the plugin has not managed to start (see [If the start fails](#if-the-start-fails)), and when the plugin has to look at a room first and cannot (see [When the plugin asks Warmup first](#when-the-plugin-asks-warmup-first)). This plugin surfaces API-level errors instead of swallowing them; that's intentional — the original plugin would silently report success.
 
 ### Multi-location accounts
 This plugin uses the **first** Warmup location returned by the GraphQL `user.owned[]` query. If you have e.g. a primary residence + a holiday home on the same Warmup account, only the first one is exposed. Run a second Homebridge instance/child bridge with a different account to expose the other location.
