@@ -1356,6 +1356,22 @@ describe('warmup4ie dynamic platform', () => {
     expect(platform._pollTimer).toBeNull();
   });
 
+  test('a discovery result that arrives after shutdown() is ignored', async () => {
+    const platform = new PlatformCtor(
+      fakeLog(), { username: 'one@example.com', password: 'p' }, api
+    );
+    platform.configureAccessory(new FakePlatformAccessory('Old Room', 'UUID(warmup4ie:999)'));
+
+    api.emit('didFinishLaunching');
+    api.emit('shutdown');                       // the login is still on its way
+    await new Promise((r) => setImmediate(r));
+
+    expect(api.calls.register.filter((c) => c.kind === 'accessories')).toHaveLength(0);
+    expect(api.calls.unregister).toHaveLength(0);
+    expect(api.calls.update).toHaveLength(0);
+    expect(platform._pollTimer).toBeNull();
+  });
+
   // After a write the plugin reads Warmup back, and never shows a reading that
   // is older than the write.
   describe('refresh after a write', () => {
@@ -1628,6 +1644,53 @@ describe('warmup4ie dynamic platform', () => {
       expect(accessory.context.room).toBe(shown);
     });
 
+    // A reading requested before a room's change cannot show that the room has
+    // gone: a temperature may still be waiting for it.
+    describe('a reading older than a change that leaves the room out', () => {
+      // A poll that does not list the first room is under way while `change`
+      // is made to it.
+      async function leftOutDuring(platform, change) {
+        addSecondRoom(platform);
+        delete clients[0].room[FIRST];
+        const release = holdNextRead();
+        await tick(platform);
+        const written = change();
+        release();
+        await flush();
+        return { written };   // wrapped, so that it is not awaited here
+      }
+
+      test.each([
+        { name: 'a temperature still waiting', change: (platform) => setpointOf(platform, FIRST)._invokeSet(21) },
+        { name: 'a mode already accepted', change: (platform) => modeOf(platform, FIRST)._invokeSet(0) }
+      ])('keeps the room for $name, until the next reading', async ({ change }) => {
+        const platform = await launched();
+        const accessory = accessoryFor(platform, FIRST);
+        const { written } = await leftOutDuring(platform, () => change(platform));
+
+        expect(accessoryFor(platform, FIRST)).toBe(accessory);
+        expect(api.calls.unregister).not.toContain(accessory);
+
+        await advance(SLIDER_DEBOUNCE_MS + REFRESH_AFTER_WRITE_MS);
+        await written;
+        expect(accessoryFor(platform, FIRST)).toBeUndefined();
+        expect(api.calls.unregister).toContain(accessory);
+      });
+
+      test('still lets shutdown() reject the waiting temperature, and nothing is sent', async () => {
+        const platform = await launched();
+        const { written } = await leftOutDuring(platform, () => setpointOf(platform, FIRST)
+          ._invokeSet(21)
+          .then(() => 'answered', (err) => err.status));
+
+        platform.shutdown();
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+
+        await expect(written).resolves.toBe(-70402);
+        expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+      });
+    });
+
     // A temperature sent after `deviceOff` turns the room back on, so Off wins
     // over one sent with it, whichever of the two HomeKit delivers first.
     describe('Off wins over a temperature', () => {
@@ -1778,6 +1841,122 @@ describe('warmup4ie dynamic platform', () => {
         await modeOf(platform, FIRST)._invokeSet(OFF);
         platform.shutdown();
         expect(jest.getTimerCount()).toBe(0);
+      });
+
+      // A temperature whose 300 ms wait has ended may still be waiting for its
+      // turn, behind another change to the room.
+      describe('queued behind another change', () => {
+        // Holds an Auto open, so that later writes to the room wait their turn.
+        function holdAuto(platform) {
+          let release;
+          clients[0].setRoomAuto.mockImplementationOnce(
+            () => new Promise((resolve) => { release = resolve; })
+          );
+          const done = modeOf(platform, FIRST)._invokeSet(AUTO);
+          return { done, release: () => release() };
+        }
+
+        const send = (platform, value) => setpointOf(platform, FIRST)._invokeSet(value);
+        const unsettled = (platform) => platform._roomWrites
+          .get(accessoryFor(platform, FIRST).UUID).pending;
+
+        test('Off drops every one, and their callers wait for the result of Off', async () => {
+          const platform = await launched();
+          let releaseOff;
+          clients[0].setRoomOff = jest.fn(() => new Promise((resolve) => { releaseOff = resolve; }));
+          const auto = holdAuto(platform);
+          let answered = 0;
+          const call = (value) => send(platform, value).then(() => { answered++; });
+
+          const callers = [call(20), call(21)];
+          await advance(SLIDER_DEBOUNCE_MS);          // queued
+          callers.push(call(22));
+          await advance(SLIDER_DEBOUNCE_MS);          // queued behind it
+          const off = modeOf(platform, FIRST)._invokeSet(OFF);
+          auto.release();
+          await flush();
+          expect(clients[0].setRoomOff).toHaveBeenCalledTimes(1);   // Off is not stuck
+          expect(answered).toBe(0);
+
+          releaseOff();
+          await Promise.all([auto.done, off, ...callers]);
+          await advance(REFRESH_AFTER_WRITE_MS);
+          expect(answered).toBe(3);
+          expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+          expect(unsettled(platform)).toBe(0);
+          expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+        });
+
+        test('a rejected Off rejects its callers too, and it is not sent', async () => {
+          const platform = await launched();
+          clients[0].setRoomOff = jest.fn(async () => { throw new Error('Warmup network error: timeout'); });
+          const auto = holdAuto(platform);
+          const temperature = send(platform, 21);
+          await advance(SLIDER_DEBOUNCE_MS);
+
+          const outcomes = Promise.allSettled([modeOf(platform, FIRST)._invokeSet(OFF), temperature]);
+          auto.release();
+          await advance(SLIDER_DEBOUNCE_MS * 2);
+
+          const rejected = { status: 'rejected', reason: { status: -70408 } };
+          expect(await outcomes).toMatchObject([rejected, rejected]);
+          expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+          expect(unsettled(platform)).toBe(0);
+        });
+
+        test.each([
+          { name: 'Heat', mode: HEAT },
+          { name: 'Auto', mode: AUTO }
+        ])('$name chosen after Off does not bring it back', async ({ mode }) => {
+          const platform = await launched();
+          const auto = holdAuto(platform);
+          const dropped = send(platform, 21);
+          await advance(SLIDER_DEBOUNCE_MS);
+
+          const written = Promise.all([
+            auto.done,
+            dropped,
+            modeOf(platform, FIRST)._invokeSet(OFF),
+            modeOf(platform, FIRST)._invokeSet(mode),
+            send(platform, 22)
+          ]);
+          auto.release();
+          await advance(SLIDER_DEBOUNCE_MS * 2);
+          await written;
+
+          expect(clients[0].setTargetTemperature.mock.calls).toEqual([[FIRST, 22]]);
+        });
+
+        test('Off in another room leaves it in the queue', async () => {
+          const platform = await launched();
+          addSecondRoom(platform);
+          const auto = holdAuto(platform);
+          const temperature = send(platform, 21);
+          await advance(SLIDER_DEBOUNCE_MS);
+
+          await modeOf(platform, SECOND)._invokeSet(OFF);
+          auto.release();
+          await Promise.all([auto.done, temperature]);
+
+          expect(clients[0].setTargetTemperature).toHaveBeenCalledWith(FIRST, 21);
+        });
+
+        test('shutdown() rejects it, and it is not sent when its turn comes', async () => {
+          const platform = await launched();
+          const auto = holdAuto(platform);
+          const outcome = send(platform, 21).then(() => 'answered', (err) => err.status);
+          await advance(SLIDER_DEBOUNCE_MS);
+
+          platform.shutdown();
+          auto.release();
+          await auto.done;
+          await flush();
+
+          await expect(outcome).resolves.toBe(-70402);
+          expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+          expect(unsettled(platform)).toBe(0);
+          expect(jest.getTimerCount()).toBe(0);
+        });
       });
     });
   });

@@ -193,6 +193,9 @@ function warmup4iePlatform(log, config = {}, api) {
   this.accessories = new Map();
   // Map<UUID, Map<char-name, PendingDebounce>> — per-accessory debounce state.
   this._debouncers = new Map();
+  // Map<PendingDebounce, UUID> — temperatures whose wait has ended but whose
+  // cloud call has not started. Off and shutdown() can still take them out.
+  this._queuedTemperatures = new Map();
   // Map<UUID, Promise> — tail of the serialized cloud-write chain for each
   // accessory. See enqueueAccessoryWrite: without it two writes for the same
   // room can be in flight simultaneously and land out of order.
@@ -245,6 +248,8 @@ warmup4iePlatform.prototype = {
     this.log.info('Logging into warmup4ie...');
 
     this.thermostats = new Warmup4IE(this, (err, rooms) => {
+      // Arriving after shutdown(), this must not register or start polling.
+      if (this._stopped) return;
       if (err) {
         this.log.error('Warmup login/initial fetch failed:', err.message);
         // Keep cached accessories visible. We'll retry at next Homebridge
@@ -264,7 +269,7 @@ warmup4iePlatform.prototype = {
   // Compute the desired set of accessories from `rooms`, then issue
   // register/unregister deltas to Homebridge so the on-disk cache + HomeKit
   // bridge match the Warmup account. `isStale` names the accessories whose
-  // reading in `rooms` is too old to show.
+  // reading in `rooms` is too old to show, or to remove them by.
   reconcileAccessories: function (rooms, isStale = () => false) {
     // Defensive: an empty rooms array is *probably* a transient Warmup
     // hiccup (the user didn't actually delete every thermostat). Skip
@@ -311,7 +316,9 @@ warmup4iePlatform.prototype = {
     const stale = [];
     for (const [accUuid, accessory] of this.accessories) {
       if (isLocationAccessory(accessory)) continue;
-      if (!seen.has(accUuid)) {
+      // A room missing from a reading older than its write stays: a temperature
+      // may still be waiting for it. A later reading decides.
+      if (!seen.has(accUuid) && !isStale(accUuid)) {
         this.log.info('Removing stale accessory: %s', accessory.displayName);
         stale.push(accessory);
         this.accessories.delete(accUuid);
@@ -419,6 +426,10 @@ warmup4iePlatform.prototype = {
       }
     }
     this._debouncers.clear();
+    // A queued temperature has not been sent either. Taking it out of the queue
+    // stops it being sent when its turn comes.
+    for (const pending of this._queuedTemperatures.keys()) pending.reject(notReadyError());
+    this._queuedTemperatures.clear();
     for (const offWindow of this._offWindows.values()) clearTimeout(offWindow.timer);
     this._offWindows.clear();
     this._writeChains.clear();
@@ -770,10 +781,18 @@ function debounceTargetTemperature(platform, accessory, value) {
 async function flushTargetTemperatureSet(platform, accessory, debouncers, pending) {
   if (debouncers.get('targetTemp') !== pending) return;
   debouncers.delete('targetTemp');
+  platform._queuedTemperatures.set(pending, accessory.UUID);
+  let withdrawn = false;
   try {
-    await enqueueAccessoryWrite(platform, accessory, () =>
-      platform.thermostats.setTargetTemperature(accessory.context.roomId, pending.value));
-    pending.resolve();
+    await enqueueAccessoryWrite(platform, accessory, () => {
+      // No longer queued: Off or shutdown() took it and answers its callers.
+      // This must not wait for Off, which is queued behind it.
+      withdrawn = !platform._queuedTemperatures.delete(pending);
+      return withdrawn
+        ? undefined
+        : platform.thermostats.setTargetTemperature(accessory.context.roomId, pending.value);
+    });
+    if (!withdrawn) pending.resolve();
   } catch (err) {
     platform.log.error('Set TargetTemperature for %s failed: %s', accessory.displayName, err.message);
     pending.reject(asHapStatusError(err));
@@ -787,7 +806,7 @@ async function flushTargetTemperatureSet(platform, accessory, debouncers, pendin
 // the one dropped.
 // ---------------------------------------------------------------------------
 
-// Drops the temperature still waiting for this room, and opens the window in
+// Drops every temperature not yet sent to this room, and opens the window in
 // which a later one is dropped too. `off` is the Off write.
 function openOffWindow(platform, accessory, off) {
   const key = accessory.UUID;
@@ -799,12 +818,28 @@ function openOffWindow(platform, accessory, off) {
     timer: setTimeout(() => platform._offWindows.delete(key), SLIDER_DEBOUNCE_MS)
   });
 
-  const debouncers = platform._debouncers.get(key);
-  const pending = debouncers && debouncers.get('targetTemp');
-  if (!pending) return;
-  clearTimeout(pending.timer);
-  debouncers.delete('targetTemp');
-  dropTemperature(platform, accessory, pending.value, off).then(pending.resolve, pending.reject);
+  takeUnsentTemperatures(platform, key).forEach((pending) => {
+    dropTemperature(platform, accessory, pending.value, off).then(pending.resolve, pending.reject);
+  });
+}
+
+// Removes and returns the room's temperatures not yet sent, oldest first: those
+// queued behind another write, then one still in its debounce wait.
+function takeUnsentTemperatures(platform, accessoryUuid) {
+  const unsent = [];
+  for (const [pending, queuedFor] of platform._queuedTemperatures) {
+    if (queuedFor !== accessoryUuid) continue;
+    platform._queuedTemperatures.delete(pending);
+    unsent.push(pending);
+  }
+  const debouncers = platform._debouncers.get(accessoryUuid);
+  const waiting = debouncers && debouncers.get('targetTemp');
+  if (waiting) {
+    clearTimeout(waiting.timer);
+    debouncers.delete('targetTemp');
+    unsent.push(waiting);
+  }
+  return unsent;
 }
 
 // Heat or Auto ends the window: a temperature sent with either one is wanted.
