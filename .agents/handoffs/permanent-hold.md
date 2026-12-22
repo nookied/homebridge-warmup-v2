@@ -6,6 +6,8 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's brief of row A](#leads-brief-of-row-a): refresh after a write
 - [Lead's brief of row B](#leads-brief-of-row-b): Off wins
 - [Lead's sorting of the re-read of row B](#leads-sorting-of-the-re-read-of-row-b), and [the correction's brief](#leads-brief-of-row-bs-correction): one record of unsent temperatures
+- [Lead's sorting of queue row 16](#leads-sorting-of-queue-row-16): changes still sent when Homebridge stops, with the owner's choice and [a brief](#leads-brief-of-queue-row-16)
+- [Lead's brief of queue row 13](#leads-brief-of-queue-row-13): a beta channel in the release workflow
 - [The CTO's read](#the-ctos-read) and [the overseer's check](#overseers-check-of-the-ctos-read), with the owner's answers
 
 ---
@@ -446,6 +448,152 @@ Nothing. Row B is unreleased, and no sequence HomeKit can send goes out differen
 - The new tests failing before and passing after, and the gate.
 - A search showing that `_debouncers` and `_queuedTemperatures` are gone from `src/` and `test/`.
 - The real Home scene check of [row B](#leads-brief-of-row-b) at row G, unchanged.
+
+---
+
+# Lead's sorting of queue row 16
+
+**It needs the owner's choice before a brief is final.** The row holds two cases, and only the first can happen at home. Both were run offline on the real handlers at `b5651ac`.
+
+| Case | Today | Can HomeKit cause it? |
+|---|---|---|
+| A change is waiting its turn behind a slow one when Homebridge stops | Off, Heat, Auto and child lock are still sent. A temperature is not | Yes |
+| A change arrives after Homebridge has told the plugin to stop | It is sent, and can overtake one still running | No. Homebridge closes every HomeKit connection first, in 2.6.0 and in 1.6.0 (read) |
+
+**How long it lasts:** Homebridge ends the process 5 s after the stop signal at the latest. A waiting change goes out only if the one before it finishes in that time.
+
+## The owner's choice
+
+You tap Off while an earlier change to that room is still on its way to Warmup, and Homebridge restarts at that moment. What happens to the Off?
+
+| Option | Result |
+|---|---|
+| **1 (lead's pick)** | As today: Off is still sent if the earlier change finishes in time. The same goes for Heat, Auto and child lock. A waiting temperature is dropped |
+| 2 | Nothing more is sent once Homebridge stops. The Off is lost and the room keeps heating |
+| 3 | Everything waiting is sent, temperatures too |
+
+**Why 1:** the change was asked for, and sending it late does no harm. Losing an Off does, and nobody would be told: the connection that would carry the error is already closed. Option 2 is tidier code for a worse result. Option 3 is new behaviour for a rare moment.
+
+**What follows:**
+
+- **Option 1:** no code. Close the row.
+- **Option 2:** the brief below.
+- **Option 3:** back to the lead for a brief. Sending a temperature at the moment of stopping has to respect Off and the 300 ms wait.
+
+---
+
+# Lead's brief of queue row 16
+
+**Only if the owner picks option 2.** After `shutdown()`, no change starts a call to Warmup.
+
+**Files:** `src/index.js`, `test/integration/platform-state.test.js`, a CHANGELOG line.
+
+## Held to
+
+1. **A waiting change is checked when its turn comes.** If the plugin has stopped, the client is not called and the caller is rejected with `-70402`, as a waiting temperature is today.
+2. **A change that arrives after the stop is refused at once,** with the same status, for all five handlers: mode, temperature, child lock, Vacation and Frost Protection. It leaves no timer behind.
+3. **A call already running is left to finish.**
+4. **The log says what was dropped:** one warning with the room and the change. It is not reported as a failed request.
+5. **Before shutdown, nothing changes.** `startPolling()` calls `shutdown()` and then clears `_stopped`, so a running plugin must never refuse a change.
+
+## Tests
+
+Shown failing first: Off, Heat, Auto and child lock waiting behind a held call when `shutdown()` runs; and each of the five handlers called after `shutdown()`. Assert what is sent, what the caller gets, and that no timer is left. The temperature waiting behind a call is covered already.
+
+One existing test has to change: "after shutdown no refresh runs, waiting or newly asked for" sends an Off after `shutdown()` and expects it to succeed. Start that Off before `shutdown()` and let it finish after; what the test proves stays the same. If any other test has to change, stop and report.
+
+## Read by
+
+A fresh Claude session that did not build it, not Fable ([decision 13](../decisions.md)). It is on the hard-to-undo list (item 4), so a security read follows: the lead's, or that fresh session's if Opus builds.
+
+---
+
+# Lead's brief of queue row 13
+
+**A beta goes out as a beta.** A version with a hyphen is published to npm's `beta` channel and marked as a prerelease on GitHub. It can never become `latest`.
+
+## Waits for the owner
+
+[Decision 9](../decisions.md) keeps two things for the owner's word: the change to the workflow, and the channel's name.
+
+| Name | What users of the Homebridge UI get |
+|---|---|
+| **`beta` (lead's pick)** | Someone on a beta is offered the next one, and the final release when it is out. The UI can also offer betas to someone who asks for them |
+| `test` | Offered the next one in the same way, but only once they have installed one by hand |
+| `next` | The UI does not know this name and offers no next beta |
+
+Read in `homebridge-config-ui-x` 5.31.0. The rest of this brief says `beta`; another name replaces that word throughout, in the version number too, because the UI compares the two.
+
+## What happens today
+
+Checked with `npm publish --dry-run` on npm 11.21.3, which publishes nothing.
+
+| Version | Command | Result |
+|---|---|---|
+| `4.0.0-beta.0` | as in the workflow now, no `--tag` | npm refuses: a prerelease needs a tag |
+| `4.0.0-beta.0` | `--tag beta` | Channel `beta` |
+| `4.0.0-beta.0` | `--tag latest` | Channel `latest`: every user would be offered it |
+| `4.0.0` | no `--tag` | Channel `latest` |
+| `3.9.2`, older than the current `latest` | no `--tag` | npm refuses |
+| `3.9.2` | `--tag latest` | Channel `latest`: users would be offered an older version |
+
+So a beta tag pushed today fails and publishes nothing. **An explicit `--tag latest` switches off both of npm's own guards.** That decides the design.
+
+## Files
+
+`.github/workflows/release.yml` and CLAUDE.md (the release steps, and the workflow's line under "CI / secrets"). Nothing under `src/`, no version change, no tag.
+
+## Held to
+
+1. **A stable version is published by exactly the command used now,** `npm publish --access public`. Never add `--tag latest`, and say why in a comment beside it.
+2. **A version with a hyphen** gets the same command with `--tag beta`.
+3. **The GitHub release** is a prerelease in the second case and not in the first. `prerelease: false` is fixed in the file today. GitHub never shows a prerelease as "Latest".
+4. **One test decides both:** whether `github.ref_name` contains a hyphen. The step that compares the tag with `package.json` already runs first, and it stays first.
+5. **Only fixed text reaches the shell.** The tag name is not pasted into a `run:` line. `contains(github.ref_name, '-')` choosing between two fixed strings meets this.
+6. **Everything else in the file stays as it is:** its name, the trigger, the permissions, the missing `registry-url`, the npm version check, the removal of old tokens and the missing `--provenance`. The setup on npmjs.com does not change, because npm matches the file name.
+
+## The release steps in CLAUDE.md
+
+Add how a beta is made, next to the present steps:
+
+| Step | Command | Version |
+|---|---|---|
+| First beta of 4.0 | `npm version premajor --preid beta` | `4.0.0-beta.0` |
+| Each later one | `npm version prerelease --preid beta` | `4.0.0-beta.1` |
+| The final release | `npm version major` | `4.0.0` |
+
+And these four facts:
+
+- `prerelease` run on 3.13.2 gives `3.13.3-beta.0`, not a 4.0 beta.
+- The tag has to be on a commit that contains this workflow change.
+- A published version cannot be replaced. A bad beta is followed by the next beta.
+- After each beta, `npm view homebridge-warmup4ie-v2 dist-tags` must show `latest` unchanged. Testers install `homebridge-warmup4ie-v2@beta`.
+
+Every tag push still needs the owner's word for that one.
+
+## Not in this row
+
+- Making the first beta, its CHANGELOG entry and the README's words about it (rows F and G).
+- The firmware shown for the Vacation and Frost Protection switches. It is the plugin's version, so in a beta it reads `4.0.0-beta.0`, and a room without device firmware shows the same. HAP-NodeJS passes it on unchanged, and Homebridge does the same with its own version. Row G's host check looks at those tiles once.
+
+## Upgrade
+
+Nothing changes for anyone on a stable version.
+
+## Stop and report
+
+- If point 1 cannot be kept.
+- If the change needs a new action, a new permission or a secret.
+
+## Evidence owed
+
+- The two resulting publish commands, each run with `--dry-run` in a scratch copy: `4.0.0-beta.0` goes to `beta`, `4.0.0` to `latest`. Never without `--dry-run`.
+- The gate, and the diff of `release.yml` showing nothing else moved.
+- **Only the first beta tag proves the workflow itself.** After it: the `beta` channel holds the beta, `latest` is unchanged, and the GitHub release says "Pre-release".
+
+## Read by
+
+A fresh Claude session that did not build it, not Fable ([decision 13](../decisions.md)). It is on the hard-to-undo list (items 1 and 6), so the lead's security read follows, or that fresh session's if Opus builds. The owner accepts it.
 
 ---
 
