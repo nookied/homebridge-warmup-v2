@@ -195,8 +195,8 @@ describe('secondary reading (M8)', () => {
   });
 });
 
-// The time left on an override: the lesser of what Warmup says and what the
-// plugin has counted since the start.
+// The time left on an override: the minutes Warmup reports, less the time since
+// it first reported them.
 describe('countdown of an override', () => {
   const { readCountdown } = require('../../src/lib/state');
   const START = Date.parse('2026-01-01T12:00:00Z');
@@ -235,6 +235,28 @@ describe('countdown of an override', () => {
     expect(minutesLeft(
       [0, override(60)], [10, { runMode: 'schedule', overrideDur: 0, overrideTemp: 0 }], [11, override(60)]
     )).toEqual([60, 0, 60]);
+  });
+
+  test('an override shortened at the same temperature counts from then', () => {
+    expect(minutesLeft(
+      [0, override(120)], [10, override(60)], [11, override(60)], [40, override(60)],
+      [60, override(60)], [69, override(60)]
+    )).toEqual([120, 60, 59, 30, 10, 1]);
+  });
+
+  test.each([
+    { what: 'the minutes', missing: { overrideDur: null } },
+    { what: 'the temperature', missing: { overrideTemp: null } }
+  ])('a reading without $what does not start the count again', ({ missing }) => {
+    expect(minutesLeft(
+      [0, override(60)], [30, { ...override(60), ...missing }], [31, override(60)]
+    )).toEqual([60, 30, 29]);
+  });
+
+  test('a number that moves only now and then counts from each move', () => {
+    expect(minutesLeft(
+      [0, override(60)], [10, override(60)], [15, override(45)], [25, override(45)], [30, override(30)]
+    )).toEqual([60, 50, 45, 35, 30]);
   });
 
   test.each(['schedule', 'fixed', 'off', 'holiday', 'anti_frost', null])(

@@ -166,7 +166,7 @@ What a temperature change does is set by `holdMode`.
 
 **`permanent`, the default.** The temperature is held: the room stays at it until you choose **Auto** (back to the schedule), **Off**, or another temperature.
 
-- In a room that is **Off** — or under Frost Protection or Vacation, which HomeKit shows as Off — a temperature does not turn the heating on. It is kept for the next **Heat**. The room's minimum is the exception: an Off room's tile shows it without anyone having chosen it, so it is ignored there.
+- In a room that is **Off** — or under Frost Protection or Vacation, which HomeKit shows as Off — a temperature does not turn the heating on. It is kept for the next **Heat**. The room's minimum, or anything below it, is the exception: an Off room's tile shows the minimum without anyone having chosen it, so it is ignored there.
 - A temperature sent together with **Heat** is held.
 - A temperature sent together with **Off** or **Auto**, as a scene can do, is dropped (see [Modes](#modes)).
 
@@ -236,7 +236,7 @@ At startup the plugin logs in to Warmup and reads your rooms. Until that has wor
 
 Both switches are for the whole house, not one room. A switch shows on when any room reports that mode.
 
-- **Frost Protection off is one command that returns the whole house to its schedule**, rooms that were held or Off included. A later Heat returns a room to the last temperature chosen for it. When Warmup reports no room in Frost Protection, the plugin sends nothing.
+- **Frost Protection off is one command that returns the whole house to its schedule**, rooms that were held or Off included. A later Heat returns a room to the last temperature chosen for it. When, as far as the plugin can tell, no room is in Frost Protection, it sends nothing.
 - **The plugin recognises Frost Protection by a name that has not been checked on a real account.** If its switch goes back to Off by itself while the house is in Frost Protection, turn it off in the Warmup app.
 - **After Vacation Mode off, Warmup decides** what each room returns to.
 - To take one room out of either mode, choose **Heat** or **Auto** on it: the plugin sends that room a hold or its schedule. In `timed` mode a temperature also takes a room out of Frost Protection or Vacation. What Warmup does with any of these has not been checked on a real account.

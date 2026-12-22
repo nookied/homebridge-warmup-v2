@@ -216,6 +216,18 @@ describe('a change to a room', () => {
       expect(warmup.sent()).toEqual([`hold 22 ${FIRST}`, `off ${FIRST}`, `hold 22 ${FIRST}`]);
     });
 
+    test('a minimum raised since, sent alone to an Off room, leaves the kept temperature', async () => {
+      await start([OFF_ROOM]);
+      await set(22);                                    // kept, and the room stays Off
+      warmup.change(FIRST, { minTemp: 70 });
+      await advance(60000);                             // a poll shows the new minimum
+
+      await expect(set(5)).resolves.toBe('success');
+      await expect(plugin.mode(FIRST, HEAT)).resolves.toBe('success');
+
+      expect(warmup.sent()).toEqual([`hold 22 ${FIRST}`]);
+    });
+
     test('Heat holds what was asked for by a hold that seemed to fail', async () => {
       await start();
       warmup.next('deviceFixed', { lose: true });

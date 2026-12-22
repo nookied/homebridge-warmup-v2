@@ -79,11 +79,11 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   now followed by the same two read-backs as a change to a room.
 - **Frost Protection off no longer puts every room on its schedule when no room
   is in Frost Protection.** It asks Warmup first, unless the plugin changed every
-  room itself in the last 15 seconds, and sends nothing when Warmup reports no
-  room in it. If Warmup cannot be read, Home shows an error. The plugin
-  recognises Frost Protection by a name that has not been checked on a real
-  account. If its switch goes back to Off by itself while the house is in Frost
-  Protection, turn it off in the Warmup app.
+  room itself in the last 15 seconds, and sends nothing when, as far as it can
+  tell, no room is in it. If Warmup cannot be read, Home shows an error. The
+  plugin recognises Frost Protection by a name that has not been checked on a
+  real account. If its switch goes back to Off by itself while the house is in
+  Frost Protection, turn it off in the Warmup app.
 - **A change that seemed to fail no longer misleads the next one.** A change can
   fail and still have been made. The plugin went by what it had seen before, so
   Heat could send nothing and Home be told it was done. After a failure it now
@@ -127,15 +127,16 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
 - **The time left on an override now counts down.** HomeKit was given Warmup's
   `overrideDur` as it stood, and in a test of a two-minute override it still
   read 2 after 1:49, so a one-hour override may have shown an hour until it
-  ended. The plugin now counts from the start too and shows whichever is less,
-  and 0 when no override is running. The count starts at the first reading that
-  shows the override, or, for one the plugin sends with `holdMode: "timed"`,
-  when Warmup accepts it. It moves at each reading, and a normal restart of
-  Homebridge does not begin it again. An override started in the Warmup app
-  counts from that first reading, so it can show up to one polling interval too
-  much, or more if Homebridge was not running when it started. If an identical
-  one is started there again, Warmup's number does not move and no reading
-  showed the gap between the two, the plugin cannot tell, and shows too little.
+  ended. The plugin now counts from the start too, and shows 0 when no override
+  is running. The count starts at the first reading that shows the override,
+  or, for one the plugin sends with `holdMode: "timed"`, when Warmup accepts
+  it, and starts again when Warmup's number or the temperature changes. It
+  moves at each reading, and a normal restart of Homebridge does not begin it
+  again. An override started in the Warmup app counts from that first reading,
+  so it can show up to one polling interval too much, or more if Homebridge was
+  not running when it started. If an identical override is started again
+  without the plugin noticing, it shows too little, down to 0 while the
+  override still runs.
 
 
 ---

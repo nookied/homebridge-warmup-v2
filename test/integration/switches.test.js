@@ -429,6 +429,18 @@ describe('the Frost Protection and Vacation switches', () => {
       expect(warmup.sent()).toEqual(['frost house', 'schedule house', `hold 22 ${FIRST}`]);
     });
 
+    test('under such a name, one room still at the on is enough, with another changed since', async () => {
+      await start();
+      await expect(plugin.flip('frost', true)).resolves.toBe('success');
+      [FIRST, SECOND].forEach((id) => warmup.change(id, { runMode: 'frost_by_another_name' }));
+      await expect(plugin.mode(FIRST, HEAT)).resolves.toBe('success');
+      await advance(60000);
+
+      await expect(plugin.flip('frost', false)).resolves.toBe('success');
+
+      expect(warmup.sent()).toEqual(['frost house', `hold 20 ${FIRST}`, 'schedule house']);
+    });
+
     test.each([
       { on: 'accepted', behaviour: {}, told: 'success' },
       { on: 'refused', behaviour: { refuse: true }, told: FAILED }

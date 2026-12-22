@@ -98,7 +98,7 @@ homebridge-warmup4ie-v2/
 │       │
 │       ├── hold.js                           Pure `permanent`-mode decision (no HAP types)
 │       │   ├── decide(mode, temperatures, room)
-│       │   ├── isAboveMinimum(temperature, room)  Whether one sent with Heat counts
+│       │   ├── isAboveMinimum(temperature, room)  Whether one sent with Heat, or alone to an Off room, counts
 │       │   └── isInRange(temperature, room)
 │       ├── state.js                          Pure HeatingCoolingState and countdown derivers (no HAP types)
 │       │   ├── deriveCurrentHeatingState(room)
@@ -307,7 +307,7 @@ behaviour). It changes behaviour for existing users, hence a major.
   hold is sent, whether or not Warmup confirms it, by a temperature sent alone to
   an Off room, and by a reading that shows a hold and was requested at least 15 s
   after the last write to the room. Never the room's minimum. It survives Auto.
-  The minimum sent alone to an Off room is ignored.
+  The minimum or anything below it, sent alone to an Off room, is ignored.
 - **State:** a mode write Warmup accepted under 15 s ago counts, whatever a
   reading says; otherwise a reading requested for the decision (see "How it runs",
   point 7). With no mode reported, Heat still holds (`timed`: resumes the
@@ -352,7 +352,7 @@ result is finite** — an absent reading is skipped, not published as 0 °C.
 | `Thermostat.TargetHeatingCoolingState` | `deriveTargetHeatingState(room)` | `off/holiday/anti_frost → OFF`, `fixed/override → HEAT`, `schedule/gradual → AUTO`, default HEAT. `setProps({ validValues: [0, 1, 3] })` — no COOL. |
 | `Thermostat.StatusFault` | `deriveStatusFault(room)` | `GENERAL_FAULT` when any of `isFaultAir` / `isFaultFloor1` / `isFaultFloor2` is set. (v3.3) |
 | `Thermostat.StatusActive` | `deriveStatusActive(room)` | `false` when `hasThermostat === false` (no hardware paired) or `lastPoll > 20` minutes. Missing `lastPoll` errs toward `true`. (v3.4) |
-| `Thermostat.RemainingDuration` | `readCountdown(context.countdown, room, now)` | Seconds left on an override, 0 in any other `runMode`: the lesser of `overrideDur` and the length at the start less the time since, as `overrideDur` was not seen to count down. The start is the first reading that shows the override, or the moment Warmup accepts one the plugin sent (`timed`). A new count starts when the minutes go up, when `overrideTemp` changes, or after a reading with no override. It is kept in `accessory.context.countdown` with the time of day, so a restart does not begin it again. Updated at each reading. Range widened to `MAX_DURATION_MINUTES × 60` (24 h) because HAP's default caps at 1 h. (v3.4, counting since 4.0) |
+| `Thermostat.RemainingDuration` | `readCountdown(context.countdown, room, now)` | Seconds left on an override, 0 in any other `runMode`: the minutes in `overrideDur` less the time since they were first reported, from 0 to those minutes, as `overrideDur` was not seen to count down. The first count starts at the first reading that shows the override, or the moment Warmup accepts one the plugin sent (`timed`). A new count starts when `overrideDur` or `overrideTemp` differs from the last reading, up or down (one missing from a reading counts as unchanged), or after a reading with no override. It is kept in `accessory.context.countdown` with the time of day, so a restart does not begin it again. Updated at each reading. Range widened to `MAX_DURATION_MINUTES × 60` (24 h) because HAP's default caps at 1 h. (v3.4, counting since 4.0) |
 | `Thermostat.<Eve TotalConsumption>` | `deriveTotalConsumption(room)` | Custom Eve characteristic, UUID `E863F10C-…`, from `room.total` (cumulative kWh). Returns `null` when unknown and the write is **skipped** — writing 0 would collapse Eve's cumulative graph. (v3.5) |
 | `TemperatureSensor.CurrentTemperature` | `toCelsius(secondaryReading(room))` | The reading the Thermostat is *not* showing: `room.secondaryTemp` when a second probe exists, else `room.airTemp`. Service named `<name> <secondaryReadingLabel(room)>` — "Floor" or "Air", from the device's own `secondaryLabel`. `minValue: -100, maxValue: 100`. Hidden by `disableAirSensor`. Skipped when absent. The service is **recreated** if the reading changes meaning, so a tile named "Air" can never report floor temperature. (v3.13) |
 | `LockMechanism.LockCurrentState` / `.LockTargetState` | `room.lock` | From `parameters.lock` (Int 0/1 on the wire, Boolean in our shape). Optimistic update on tap; the next poll reconciles. Hidden by `disableChildLock`. (v3.7) |
