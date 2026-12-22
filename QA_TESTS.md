@@ -2,7 +2,7 @@
 
 Run this on the real Homebridge host before tagging a release. The automated test suite catches code regressions; this catches **wire-format drift** on the Warmup cloud side and HomeKit integration issues that mocks can't see.
 
-Budget: ~15 minutes per release.
+Budget: ~15 minutes per release, not counting [section 5c](#5c-new-in-40-what-only-a-real-host-can-show), which involves waiting and, in places, the whole house.
 
 ---
 
@@ -10,7 +10,7 @@ Budget: ~15 minutes per release.
 
 - [ ] Working from a clean `git status` on the release branch
 - [ ] `package.json` `version` matches the planned tag (e.g. `3.0.0` for tag `v3.0.0`)
-- [ ] `CHANGELOG.md` has an entry for the new version with date
+- [ ] `CHANGELOG.md` has an entry for the new version, dated the day it is tagged (a beta's heading reads "unreleased" until then)
 - [ ] `package.json` `repository.url` matches the GitHub repo URL exactly (sigstore provenance is strict — see CHANGELOG note for v2.1.0)
 - [ ] `npm run lint` clean
 - [ ] `npm test` all green (offline + integration)
@@ -64,13 +64,22 @@ Open the iOS Home app:
 > not go hunting for confirmation lines that were never going to appear.
 
 
-- [ ] **Drag target temperature slider** → Warmup app shows "Override" active for `duration` minutes
+Run sections 3 to 5 with the default `holdMode` (`"permanent"`), except where `"timed"` is named.
+
+- [ ] **Drag target temperature slider** in a room on its schedule → the Warmup app shows the room held at that temperature, not a timed override, and the Home tile shows Heat
 - [ ] **Slider drag-and-drop is debounced** — drag fast across many values; only the *final* value is sent (one network call, not N) — check Homebridge log
-- [ ] **Wait `duration` minutes** → override expires; physical thermostat returns to schedule
-      *(or: shorten `duration` to 5 minutes in `config.json` for the test)*
+- [ ] **The hold stays** → still there after more than `duration` minutes
 - [ ] **Tap Off button** → physical thermostat display goes "OFF"; floor heating stops
-- [ ] **Tap Heat button** → physical thermostat resumes program; runs the schedule
-- [ ] **Tap Auto button** → same as Heat (both resume program)
+- [ ] **Tap Heat button** → the room is held at the temperature last chosen for it; it does not return to the schedule
+- [ ] **Tap Auto button** → the room resumes its schedule
+
+### `holdMode: "timed"`
+
+Set `"holdMode": "timed"` and `"duration": 5`, and restart all of Homebridge.
+
+- [ ] **Change the temperature** → the Warmup app shows an override
+- [ ] **Override duration is correct in local time** *(UTC-shifted in upstream 0.1.0–0.1.1)* → it expires 5 minutes later by your local clock and the room returns to its schedule. The plugin sends `minutes`, not an `until` time, so this should not depend on DST or timezone
+- [ ] Set both settings back and restart
 
 ## 4. Control — multi-room (skip if you only have one room)
 
@@ -78,7 +87,7 @@ Open the iOS Home app:
 
 - [ ] Tap **Off** on **one** room → only that room shows "Off" in HomeKit; **other rooms continue normally** (physical thermostats unaffected)
 - [ ] Tap **Off** on a **second** room → both rooms now off; remaining rooms still operating
-- [ ] Tap **Heat** on the first off-room → only that room resumes program; the second off-room stays off
+- [ ] Tap **Heat** on the first off-room → only that room is held at its chosen temperature; the second off-room stays off
 - [ ] If you want the v2 "all rooms off" behaviour, build a HomeKit Scene that turns Off on every thermostat at once
 - [ ] *(Side check)* In the Warmup mobile app, the same per-room off behaviour is observable — our v3 matches the app's default
 
@@ -87,8 +96,8 @@ Open the iOS Home app:
 These are bugs that broke previous versions. Verify they stay fixed:
 
 - [ ] **Off command actually stops heating** *(broken in upstream 0.1.0–0.1.1)* — confirm physical thermostat display goes "OFF" and floor stops heating
-- [ ] **Override duration is correct in local time** *(UTC-shifted in upstream 0.1.0–0.1.1)* — set a 5-minute override, wait 5 minutes by your local clock, confirm it expires; v3 sends `minutes` directly (not HH:MM `until`), so this should be DST/timezone-immune
-- [ ] **API errors surface to HomeKit** as "Not Responding" — to test, edit `config.json` to use bad credentials, restart, observe "Not Responding" tiles
+- [ ] **Override duration** — only with `"holdMode": "timed"`; checked in section 3
+- [ ] **API errors surface to HomeKit** — edit `config.json` to use bad credentials and restart. Tiles from the earlier run stay. Tap one: the Home app shows an error, and the log says to correct the email or password and restart. Restore the credentials afterwards
 - [ ] **Per-room Off works** *(v3.0 unlock; was location-wide in v2)* — see section 4
 
 ## 5b. New in v3.12.0 (verify once, then fold the keepers into section 5)
@@ -120,19 +129,67 @@ prove. Each is written so a failure is unambiguous.
 - [ ] **Eve history still works with the default** — set `disableHistory` back to `false`, restart, open Eve.app, and confirm the temperature history graph is still populating. This is the path the lazy load could plausibly break.
 - [ ] **Uncommissioned room** *(only if you can make one)* — create a room in the MyHeating app but pair no thermostat to it. The tile should appear as **not responding / inactive** rather than showing a plausible-looking idle thermostat, and must not log HAP "illegal value" warnings.
 
+## 5c. New in 4.0: what only a real host can show
+
+Use the default `holdMode`, with Homebridge debug mode on, so the log shows each `Set …` line and when it arrived. Record what happened beside each item: several have never been observed. Anything seen to differ from the README or the `CHANGELOG.md` entry is corrected there before the final release.
+
+**Holds and timing**
+
+- [ ] **A hold above the room's temperature** → the floor heats, and the hold is still there after more than `duration` minutes. Note what the wall thermostat shows during it
+- [ ] **Tap to tile:** change a temperature → note how long until the Warmup app and the Home tile agree. The tile does not go back to the old value in the seconds after
+- [ ] **A held room set to Auto** → the tile shows the schedule's temperature within about 20 s
+- [ ] **Hold, restart, Off, Heat:** hold a temperature, restart Homebridge cleanly, tap Off, then Heat → the held temperature returns
+- [ ] **A room turned off in the Warmup app**, then given a temperature in Home within the next minute → it stays off. Repeat with Off set on the wall thermostat, which may take about a minute to reach Warmup, and note how soon the plugin sees it
+- [ ] **Countdown:** start an override of 15 minutes or more in the Warmup app → the time left, in an app that shows it, goes down. `node tools/probe-hold.js` (read-only, from a checkout) at once and ten minutes later shows whether Warmup's own number moves
+
+**Scenes and Siri** (note for each whether the lines in the log arrive together)
+
+- [ ] **Off scene** that also carries a temperature → the room is off, and still off a minute later
+- [ ] **Scene with Heat and a temperature** → one hold at that temperature
+- [ ] **Scene with Auto and a temperature** → the schedule. If the two arrive apart, the temperature may start a hold: report it
+- [ ] **A scene with Heat, saved while an Off tile showed 5 °C** → the room is not held at 5 °C
+- [ ] **Siri, "set to 21"** on an Off room → note what arrives. With a temperature alone the room stays off; with Heat as well it is held at 21
+
+**Frost Protection and Vacation — WHOLE HOUSE.** These change every room. Turning Frost Protection off returns every room to its schedule, held and Off rooms included, so Off rooms can start heating. Note each room's state first, and put it back afterwards.
+
+- [ ] **WHOLE HOUSE — Frost Protection on** → the switch is still on after two polls. If it goes back to Off while the Warmup app shows Frost Protection, the plugin is looking for the wrong name. Note what a tile shows
+- [ ] **WHOLE HOUSE — while it is on:** Heat on one room, Auto on another, a temperature alone on a third → note what each does in the Warmup app
+- [ ] **WHOLE HOUSE — Frost Protection off** → note what each room returns to, held and Off rooms included
+- [ ] **WHOLE HOUSE — Vacation Mode on**, with one room held beforehand; repeat the three changes; then **off** → note what each room returns to, the held one included
+- [ ] **WHOLE HOUSE — a scene with the Frost Protection switch and two rooms**, one of them set Off → note whether it arrives together and where each room ends
+
+**Child lock**
+
+- [ ] Lock from Home → the thermostat's screen refuses touch; unlock → it accepts it again. No `Set ChildLock … failed` in the log. Note whether the screen asks for a code
+
+**Screen light** (set `"enableScreenBrightness": true` and restart all of Homebridge)
+
+- [ ] `<room> Screen` appears, and dimming it changes the thermostat's screen
+- [ ] **Off** → note whether the screen goes dark or stays faintly lit, and whether a touch wakes it. If the command is refused, or the screen does not wake, do not release it like this
+- [ ] **On** → the earlier level returns
+- [ ] Change the brightness on the thermostat → Home shows it after a poll, allowing about a minute for Warmup to receive it
+- [ ] Set it back to `false` and restart → the lights are gone
+
 ## 6. Edge cases
 
 - [ ] **Internet drop**: disable internet on the Homebridge host for 2 minutes, observe `Warmup network error` log lines (no crash, no zombie callbacks). Re-enable; next poll succeeds, tiles update.
 - [ ] **Token expiry simulation** *(if testable)*: rotate your password in the Warmup app while Homebridge is running; the next poll should fail (`Warmup HTTP 401` or `Warmup API`); after restart, recovery works. *(Or trust the unit-test coverage of token-refresh logic.)*
 - [ ] **Homebridge restart**: `sudo systemctl restart homebridge`; all rooms re-appear in HomeKit without re-pairing.
-- [ ] **Rapid taps**: tap Off → Heat → Off → Heat in rapid succession (< 2 sec); each call should succeed or fail gracefully (no double-callback / no orphaned override).
+- [ ] **Rapid taps**: tap Off → Heat → Off → Heat in rapid succession (< 2 sec) → the last tap counts: the room ends held. Each tap succeeds or shows an error.
 - [ ] **Stale upstream install**: if upgrading from `homebridge-warmup4ie@0.1.x`, confirm there are no duplicate accessory tiles. If duplicated, clear via Homebridge UI → Settings → Remove Single Cached Accessory.
 
 ## 7. Rollback test (do once per major version, not per patch)
 
+- [ ] Rolling back from 4.0: first set held rooms to Auto, and if the Screen light is on, set `enableScreenBrightness` to `false` and restart
 - [ ] Verify `sudo npm install -g homebridge-warmup4ie-v2@<previous-version>` works
 - [ ] After rollback, confirm previous version's behaviour returns
 - [ ] Document the previous-good version + SHA in the GitHub Release notes
+
+## 8. After the first beta tag
+
+- [ ] `npm view homebridge-warmup4ie-v2 dist-tags` shows `beta` on the new version and `latest` unchanged
+- [ ] The GitHub release says "Pre-release"
+- [ ] On the host, the Vacation Mode and Frost Protection tiles show the beta's version number (`4.0.0-beta.0`) as their firmware
 
 ---
 

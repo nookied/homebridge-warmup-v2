@@ -52,7 +52,7 @@ homebridge-warmup4ie-v2/
 │   │   │   ├── startPolling()                    setInterval(getStatus + reconcile-if-changed + push); skips while a poll is in flight
 │   │   │   └── shutdown()                        Clear retry + poll timers + unsent temperatures, end waits (api 'shutdown' event)
 │   │   ├── loadFakeGatoHistory()                Deferred fakegato require — skipped entirely by disableHistory
-│   │   ├── attachAccessoryServices(p, acc, room) Idempotent service setup (Information/Thermostat/TemperatureSensor)
+│   │   ├── attachAccessoryServices(p, acc, room) Idempotent service setup (Information/Thermostat/TemperatureSensor/Lock/Screen light)
 │   │   ├── bindHandlers(p, acc)                  The .onSet handlers of a tile, for whichever services it has
 │   │   ├── pushRoomState(acc, room)              Updates HAP characteristics from a room snapshot
 │   │   ├── showScreen(p, room, requestedAt)      Puts a reading's standby brightness on the Screen light
@@ -318,7 +318,7 @@ behaviour). It changes behaviour for existing users, hence a major.
 - **State:** a mode write Warmup accepted under 15 s ago counts, whatever a
   reading says; otherwise a reading requested for the decision (see "How it runs",
   point 7). With no mode reported, Heat still holds (`timed`: resumes the
-  schedule) and a temperature alone is refused.
+  schedule), and `permanent` mode refuses a temperature alone.
 - **One request:** every mode is queued at once. Off and Auto drop the room's
   unsent temperatures, and any arriving within 300 ms; Heat takes them into its
   own write.
@@ -348,7 +348,7 @@ heating period".
 
 **Gate, passed on 2026-12-22** ([results](.agents/handoffs/permanent-hold.md#write-test-2026-12-22),
 one room): `deviceFixed` holds in Warmup, and the wall thermostat went on showing
-the room's temperature, not the held one; brightness writes reach the panel. **Our child-lock mutation is rejected** (HTTP 409: `deviceAdvanced` needs a
+the room's temperature, not the held one; brightness writes reach the panel. **The child-lock mutation as shipped in 3.13.2 is rejected** (HTTP 409: `deviceAdvanced` needs a
 sub-selection), so the Lock tile does not work in 3.13.2. The query is fixed for
 4.0, and a lock and unlock were seen on a real thermostat. The schema has no
 contrast field.
@@ -385,7 +385,7 @@ version.
 | HomeKit value | `permanent` (default) | `timed` |
 |---|---|---|
 | `0` (Off) | `setRoomOff(roomId)` — GraphQL `deviceOff(lid, rid)`. Per-room since v3.0; was location-wide in v2 | The same |
-| `1` (Heat) | `setRoomFixed` with the chosen temperature, never the minimum; nothing on a room already held; `setRoomAuto` if there is no temperature to hold | Nothing if in `fixed`/`override`, otherwise `setRoomAuto` |
+| `1` (Heat) | `setRoomFixed` with the chosen temperature, never the minimum; for Heat alone, nothing on a room already held; `setRoomAuto` if there is no temperature to hold | Nothing if in `fixed`/`override`, otherwise `setRoomAuto` |
 | `3` (Auto) | `setRoomAuto` (resume schedule) | The same |
 
 Off wins over a temperature sent with it: one still waiting is dropped, and so is one arriving within 300 ms, unless Heat or Auto ends that window. In `permanent` mode Auto does the same.
@@ -440,7 +440,8 @@ npm run watch                # nodemon: spawns local Homebridge against test/hbC
 WARMUP_LIVE_TEST=1 \
   WARMUP_USERNAME=you@example.com \
   WARMUP_PASSWORD=… \
-    npm test                 # Adds 2 live API tests against real account
+    npm test                 # Adds 4 read-only live API tests against a real account.
+                             # WARMUP_LIVE_DESTRUCTIVE=1 adds a fifth, which changes the first room
 ```
 
 `npm run watch` runs:
@@ -487,6 +488,7 @@ A version with a hyphen goes to npm's `beta` channel and is marked as a prerelea
 
 - `npm version prerelease --preid beta` run on 3.13.2 gives `3.13.3-beta.0`, not a 4.0 beta, so the first one has to be `premajor`.
 - The tag has to be on a commit that contains the workflow's beta handling.
+- `npm version` does not touch the texts. Before the first beta tag, date the CHANGELOG heading `4.0.0-beta.0`; before the final release, rename it to `4.0.0` with that day's date and remove the README's beta paragraph.
 - A published version cannot be replaced. A bad beta is followed by the next beta.
 - After each beta, `npm view homebridge-warmup4ie-v2 dist-tags` must show `latest` unchanged. Testers install `homebridge-warmup4ie-v2@beta`.
 - Every tag push needs the owner's go-ahead for that tag.

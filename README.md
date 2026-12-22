@@ -57,6 +57,12 @@ To install straight from git instead of npm (e.g. to pin a specific commit):
 sudo npm install -g github:nookied/homebridge-warmup-v2#<sha>
 ```
 
+### The 4.0 beta
+
+4.0 is in beta. Install it with `sudo npm install -g homebridge-warmup4ie-v2@beta` and restart Homebridge. Read [Upgrading from 3.x](#upgrading-from-3x) first, expect rough edges, and please report them in [GitHub issues](https://github.com/nookied/homebridge-warmup-v2/issues).
+
+To go back: set held rooms to Auto and, if you turned the [Screen light](#screen-brightness) on, set `enableScreenBrightness` to `false` and restart Homebridge. Then run `sudo npm install -g homebridge-warmup4ie-v2@latest` and restart again. After 4.0.0 is out, `beta` still points at the last beta, so move on with `@latest`.
+
 ## Configuration
 
 Add a platform entry to your Homebridge `config.json`:
@@ -165,10 +171,10 @@ This is optional but recommended for any account with multiple thermostats.
 ### Temperature changes
 What a temperature change does is set by `holdMode`.
 
-**`permanent`, the default.** The temperature is held: the room stays at it until you choose **Auto** (back to the schedule), **Off**, or another temperature.
+**`permanent`, the default.** The temperature is held: the room stays at it until you choose **Auto** (back to the schedule), **Off**, or another temperature. Turning [Frost Protection](#vacation-mode-and-frost-protection) off ends it too.
 
 - In a room that is **Off** — or under Frost Protection or Vacation, which HomeKit shows as Off — a temperature does not turn the heating on. It is kept for the next **Heat**. The room's minimum, or anything below it, is the exception: an Off room's tile shows the minimum without anyone having chosen it, so it is ignored there.
-- A temperature sent together with **Heat** is held.
+- A temperature sent together with **Heat** is held, unless it is the room's minimum or below (see [Modes](#modes)).
 - A temperature sent together with **Off** or **Auto**, as a scene can do, is dropped (see [Modes](#modes)).
 
 **`timed`.** A temperature change creates a Warmup **override** lasting `duration` minutes. After that the room returns to its schedule. A temperature sent together with **Off** is dropped; one sent with Heat or Auto follows as an override.
@@ -177,15 +183,15 @@ Slider drags in the Home app are debounced to 300 ms — the plugin sends one AP
 
 ### Screen brightness
 
-Off unless you set `"enableScreenBrightness": true`. Each thermostat then has a dimmable light, `<room> Screen`, for how bright its screen is while nobody is using it (standby). The brightness while in use is not offered.
+Off unless you set `"enableScreenBrightness": true`. Each thermostat that reports a level then has a dimmable light, `<room> Screen`, for how bright its screen is while nobody is using it (standby). The brightness while in use is not offered.
 
 - **HomeKit treats it as any other light.** "Turn off all the lights", a room's lights or a scene that switches lights off dims the screens too.
 - Brightness moves in steps of 10 %, which are Warmup's levels 0 to 10. A brightness of 1 to 4 % is sent as level 1.
 - **Off**, or 0 %, sends level 0. What a screen does at that level, fully dark or faintly lit, has not been checked on a thermostat.
 - **On** returns to the last level above 0, or 50 % if none is known. A brightness sent together with On is used instead.
-- A level changed on the thermostat shows in Home after a poll.
-- A thermostat that reports no level gets no light. One that reports none when Homebridge starts gets its light at the next restart, not while running, unless a room is added or removed.
-- **Some models may accept the command and ignore it**, so check the screen itself. Only one device has been tried.
+- A level changed on the thermostat should show in Home at a poll after it reaches Warmup, which took about a minute in one test.
+- A thermostat that reports no level gets no light. One that reports none when Homebridge starts does not get one while running, unless a room is added or removed; a later restart adds it if a level is reported by then.
+- **Some models may accept the command and ignore it**, so check the screen itself. The command has been tried on one thermostat only.
 
 ### Modes
 HomeKit thermostats expose four modes; this plugin only uses three:
@@ -193,7 +199,7 @@ HomeKit thermostats expose four modes; this plugin only uses three:
 | HomeKit | `permanent` (default) | `timed` |
 |---|---|---|
 | **Off** | Turns off **only that room** (`deviceOff`), matching the Warmup mobile app's per-room Off button | The same |
-| **Heat** | Holds a temperature (see below). On a room already held, nothing changes | Leaves an override or a held temperature alone; otherwise resumes the schedule |
+| **Heat** | Holds a temperature (see below). On a room already held, Heat alone changes nothing | Leaves an override or a held temperature alone; otherwise resumes the schedule |
 | **Auto** | Resumes the schedule | Resumes the schedule |
 | **Cool** | Not used — Warmup is a heating-only system | Not used |
 
@@ -201,7 +207,7 @@ In `permanent` mode **Heat** holds the first of these that exists:
 
 1. a temperature sent with it;
 2. the temperature of an override running now, such as a boost started in the Warmup app;
-3. the last temperature chosen for the room — asked for from HomeKit, sent to it while it was Off, or seen held in the Warmup app;
+3. the last temperature chosen for the room — held by the plugin, sent to it while it was Off, or seen held in the Warmup app;
 4. the room's comfort temperature in Warmup.
 
 The room's minimum, usually 5 °C, never counts as any of these: it is what an Off tile shows, so a scene saved while a tile showed Off would otherwise hold it. A temperature below it, sent with Heat, does not count either: after a minimum is raised in Warmup, HomeKit can still send the old one. Set on its own in a heated room, the minimum is held like any other temperature.
@@ -222,10 +228,10 @@ A tile can be a polling interval old, and a room can be changed in the Warmup ap
 - It does not ask when it changed the room itself less than 15 seconds ago: it goes by that change.
 - Rooms changed together share one reading.
 - After a change that failed, or that Warmup answered with `false`, it asks again, no sooner than 1.5 seconds later. A change that failed may still have been made.
-- **If Warmup cannot be read**, or no longer lists the room, nothing is sent, the Home app shows an error and the log says why.
-- If Warmup reports no mode for a room, a temperature on its own is refused with an error. Heat still holds a temperature (`timed`: resumes the schedule).
+- **If Warmup cannot be read**, or no longer lists the room, the change that needed the reading is not sent, the Home app shows an error and the log says why. In `timed` mode a temperature sent with that Heat is still sent.
+- If Warmup reports no mode for a room, `permanent` mode refuses a temperature on its own with an error. Heat still holds a temperature (`timed`: resumes the schedule).
 
-A change made on the wall thermostat has taken up to a minute to reach Warmup, so one made just before may not be seen.
+A setting changed on the wall thermostat (its brightness, in one test) took about a minute to reach Warmup, so a change made there just before may not be seen.
 
 ### Rooms sync without a restart (since v3.12)
 Add or delete a room in the MyHeating app and it appears or disappears in
@@ -249,7 +255,7 @@ At startup the plugin logs in to Warmup and reads your rooms. Until that has wor
 
 Both switches are for the whole house, not one room. A switch shows on when any room reports that mode.
 
-- **Frost Protection off is one command that returns the whole house to its schedule**, rooms that were held or Off included. A later Heat returns a room to the last temperature chosen for it. When, as far as the plugin can tell, no room is in Frost Protection, it sends nothing.
+- **Frost Protection off is one command that returns the whole house to its schedule**, rooms that were held or Off included. In `permanent` mode a later Heat then holds the last temperature chosen for the room. When, as far as the plugin can tell, no room is in Frost Protection, it sends nothing.
 - **The plugin recognises Frost Protection by a name that has not been checked on a real account.** If its switch goes back to Off by itself while the house is in Frost Protection, turn it off in the Warmup app.
 - **After Vacation Mode off, Warmup decides** what each room returns to.
 - To take one room out of either mode, choose **Heat** or **Auto** on it: the plugin sends that room a hold or its schedule. In `timed` mode a temperature also takes a room out of Frost Protection or Vacation. What Warmup does with any of these has not been checked on a real account.
@@ -258,7 +264,7 @@ With other changes:
 
 - A switch waits for changes to rooms that are already being sent, and later changes wait for it. If Warmup is not answering, the switch goes out only after those requests have timed out, and the Home app can show **No Response** meanwhile.
 - Changes to one room go in order too: if Warmup is not answering, an Off waits for the change before it, and the Home app can show an error although the Off is still sent.
-- When a scene reaches the plugin as one request, the switch is sent first and then the rooms; of two switches, the one going off goes first. With a switch going **on**, a room set to Off in that scene is not sent, as the room is shown as Off already. A room set to Heat or Auto still gets it. Whether the Home app sends a scene as one request has not been checked on a real home.
+- When a scene reaches the plugin as one request, the switch is sent first and then the rooms; of two switches, the one going off goes first. With a switch going **on**, a room set to Off in that scene is not sent once Warmup has accepted the switch, as the room is shown as Off already; if the switch fails, the Off is sent. A room set to Heat or Auto still gets its change. Whether the Home app sends a scene as one request has not been checked on a real home.
 
 ### Off is per-room (since v3.0)
 Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstream original) used a REST endpoint that turned off the entire location regardless of which room you tapped — v3 switched to the GraphQL transport which exposes a real per-room `deviceOff` operation. If you want the old whole-house off behaviour, build a HomeKit Scene that sets every thermostat to Off at once.
@@ -268,15 +274,16 @@ Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstre
 4.0 changes what a temperature change does. With no `holdMode` in your config you get `permanent` from the first start:
 
 - A temperature set in HomeKit stays until Auto, Off or another temperature. `duration` no longer has any effect.
-- **A temperature alone no longer heats a room that is Off.** It is kept for the next Heat, so add Heat to any scene or automation that relied on the temperature alone.
-- **Heat no longer resumes the schedule** — use Auto for that. In a room where nothing has been chosen yet, Heat holds the room's comfort temperature.
-- An override already running finishes on its own timer.
+- **A temperature alone no longer heats a room that is Off.** It is kept for the next Heat (the room's minimum or below is ignored), so add Heat to any scene or automation that relied on the temperature alone.
+- **Heat no longer resumes the schedule** — use Auto for that. In a room where nothing has been chosen yet, Heat holds the room's comfort temperature, if it has a usable one.
+- An override already running is left to finish on its own timer, unless you change the room: Heat turns it into a held temperature.
 - **A held temperature ends when Frost Protection is turned off**, as every room goes back to its schedule.
-- A temperature on its own, and Heat, can take a moment longer: the plugin first [asks Warmup](#when-the-plugin-asks-warmup-first) what the room is doing, and shows an error if it cannot.
+- A temperature on its own, and Heat without one, can take a moment longer: the plugin first [asks Warmup](#when-the-plugin-asks-warmup-first) what the room is doing, and shows an error if it cannot.
 - Accessories, services and names are unchanged.
 - **Going back to 3.x does not release held rooms.** Set them to Auto first, or release them in the MyHeating app.
+- 3.x does not remove the [Screen light](#screen-brightness). If you turned it on, set `enableScreenBrightness` to `false` and restart Homebridge before going back, or the lights stay and do nothing.
 
-To keep temperature changes timed, set `"holdMode": "timed"`. Two things differ from 3.x there too: Off wins over a temperature sent with it, and Heat goes by what the room is doing now, not by the last poll.
+To keep temperature changes timed, set `"holdMode": "timed"`. Temperatures and modes then work as in 3.x, except that Off wins over a temperature sent with it, and Heat goes by what the room is doing now, not by the last poll. The other fixes apply in both modes; see the [CHANGELOG](CHANGELOG.md).
 
 ## Migration
 
@@ -361,7 +368,7 @@ This fork starts at **2.0.0** as a tribute to the original v1 lineage. From here
 
 | Bump | When |
 |---|---|
-| **MAJOR** (`X.0.0`) | Breaking change to config keys or HomeKit accessory shape |
+| **MAJOR** (`X.0.0`) | Breaking change to config keys, HomeKit accessory shape or behaviour |
 | **MINOR** (`X.Y.0`) | New feature (e.g. multi-location config, new HomeKit service) |
 | **PATCH** (`X.Y.Z`) | Bug fix, dependency bump, doc-only change |
 
