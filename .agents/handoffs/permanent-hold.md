@@ -690,3 +690,13 @@ By a fresh Claude Opus session that did not build it, on the tree committed as `
 - **Older behaviour noted, for queue row 16:** a temperature handed over after shutdown is still sent. Homebridge takes the bridge down first, so HomeKit cannot trigger it.
 - **Security:** the row only withholds writes; no new write, query or log above debug level; the published package is unchanged in contents.
 - **Still owed:** what Apple Home and Siri really send (queue row 14) and the scene check on a real host (row G). The main open question is the 300 ms.
+
+---
+
+# Read of queue rows 6 and 12, 2026-12-22
+
+By a fresh Claude Opus session that did not build them. Blocked twice (a restore reported as done when the room was not as it started; a room changed that could not be put back; a permanent hold underneath not checked), then **accepted** as committed in `4f39078` and the commit after it. Everything was run offline against a simulated Warmup; the command line, real delays and hardware were not exercised.
+
+**Known and accepted:** the script can still report a restore as done when three things coincide: Warmup takes about a minute to show changes, Ctrl-C comes before the script has seen that delay, and one of the restore's writes is lost (10 of about 17,000 simulated runs). Before the first "read back after" line, do not interrupt; after any interrupted run, check the room in the MyHeating app a few minutes later.
+
+**Not covered by a test:** the wait cap between restore steps, the later deadline for a second attempt, and an override that runs out just before it is sent.

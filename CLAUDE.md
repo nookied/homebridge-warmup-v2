@@ -480,7 +480,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/helpers.js` | Shared test utilities (fetch stubbing, response builder, fixture loader) |
 | `tools/probe-fields.js` | Maintainer-only. Probes candidate GraphQL fields against a real account, one field group per query so a gateway rejection isolates itself. Produced the 2026-08-28 field survey. Excluded from the npm tarball. |
 | `docs/research/permanent-hold.md` | Research behind the 4.0 permanent hold and display settings. Excluded from the npm tarball. |
-| `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness and the lock query on one room, then restores it. Excluded from the npm tarball. |
+| `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness, the lock query and an override running out on one room, then restores it. Excluded from the npm tarball. |
 | `test/unit/probe-hold.test.js` | Proves the probe puts the room back from every starting mode, after an interrupt and after failed writes, and reports it when it can't |
 | `test/hbConfig/config.json` | Sandbox Homebridge config for `npm run watch` (gitignored; the copy at HEAD has placeholder credentials) |
 | `test/hbConfig/auth.json` | Sandbox Homebridge-UI account for `npm run watch` — **gitignored since v3.12.1**; Homebridge UI regenerates it on first run |

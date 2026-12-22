@@ -44,7 +44,7 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 | Step | Status (2026-12-22) |
 |---|---|
 | Read-only check on real hardware | Done |
-| Write test on one real room (`tools/probe-hold.js --write`) | Script being corrected; then the owner runs it |
+| Write test on one real room (`tools/probe-hold.js --write`) | Script ready; the owner runs it |
 | Build permanent hold | Waits for the write test |
 | Frost and Vacation notes, child-lock check, release text, check on a real host | After the build |
 | A beta, then 4.0 | A beta is agreed; the release workflow needs a `beta` channel first |
