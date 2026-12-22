@@ -44,10 +44,11 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 | Step | Status (2026-12-22) |
 |---|---|
 | Read-only check on real hardware | Done |
-| Write test on one real room (`tools/probe-hold.js --write`) | Script ready; the owner runs it |
-| Build permanent hold | Waits for the write test |
-| Frost and Vacation notes, child-lock check, release text, check on a real host | After the build |
-| A beta, then 4.0 | A beta is agreed; the release workflow needs a `beta` channel first |
+| Write test on one real room (`tools/probe-hold.js --write`) | Done: a hold works in Warmup; child lock found broken |
+| Build permanent hold | Being planned |
+| Child lock fix | Not built; which release it ships in is open |
+| Frost and Vacation notes, release text, check on a real host | After the build |
+| A beta, then 4.0 | A beta is agreed; the release workflow can publish one, not yet tried |
 
 **Later, not in 4.0:** restoring holds after Frost Protection; holding "until the next heating period".
 

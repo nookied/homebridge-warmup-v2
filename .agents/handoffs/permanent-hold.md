@@ -719,3 +719,22 @@ By a fresh Claude Opus session that did not build it: **accepted**, no faults, n
 
 **Not verified:** the OIDC sign-in with `--tag`, a real upload, and the trusted-publisher settings on npmjs.com.
 
+---
+
+# Write test, 2026-12-22
+
+One room, on the Homebridge host, run by the overseer at the owner's word for this run, with the owner at the wall thermostat. The room was Off before and after (**restored: yes**). The full output is kept locally.
+
+| Probe line | Result |
+|---|---|
+| Permanent hold (`deviceFixed`) | **Works** in Warmup: `runMode` and `roomMode` `fixed`, override minutes 0. **The wall thermostat was reported not to show the held temperature**; what it showed was not recorded |
+| Read-back timing | A hold and an override showed in a request sent about 1.5 s after the write was accepted, not in one sent at once. A release showed its mode within 0.4 s, but `targetTemp` took about 10 s more to move to the schedule's temperature |
+| Brightness, active and standby | Both work and both reach the screen |
+| Changes made on the thermostat | Brightness set back on the device showed in Warmup within about a minute |
+| Child lock, as shipped | **Rejected**, HTTP 409: `deviceAdvanced` needs a sub-selection. The same query with `{ id }` is accepted (current value re-sent, so whether the panel locks was not tested) |
+| Release (`deviceProgram`) | Back to the schedule. `fixedTemp` kept the held value, also after the room was set to Off again |
+| A 2-minute override | Ran out after 2:11, back to the schedule; `overrideTemp` then reads 0. `overrideDur` still read 2 at 1:49, so here it did not count down |
+| Not put back | The stored last override temperature (now 0) and the stored fixed temperature |
+
+**For the plan:** `fixedTemp` outliving Off differs from what the [read-only run](#read-only-probe-2026-12-22) suggested. Row E is a live fault (queue row 18).
+

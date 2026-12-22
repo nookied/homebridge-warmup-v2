@@ -263,11 +263,11 @@ Heat only resumes the schedule; a scene sending Off + a temperature sends
 `deviceOff` *then* `deviceOverride`, which can turn heating back on; changing
 the temperature of a `fixed` room downgrades it to a timed override.
 
-**Gate:** run `tools/probe-hold.js` on real hardware first. Open questions:
-does `deviceFixed` stick; what are `setbackTemp` and the schedule JSON; do
-`brightness` / `brightnessStandby` writes reach the panel; and does the gateway
-really accept our child-lock mutation, which omits the sub-selection the
-published schema requires (`deviceAdvanced` returns `Room`)? The schema has no
+**Gate, passed on 2026-12-22** ([results](.agents/handoffs/permanent-hold.md#write-test-2026-12-22),
+one room): `deviceFixed` holds in Warmup, though the wall thermostat did not show
+the held temperature, which is still to be explained; brightness writes reach the
+panel. **Our child-lock mutation is rejected** (HTTP 409: `deviceAdvanced` needs a
+sub-selection), so the Lock tile does not work in 3.13.2. The schema has no
 contrast field.
 
 ## HomeKit mapping
