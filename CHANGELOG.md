@@ -31,12 +31,19 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
     or the comfort temperature.
   - The room query now also asks for the room's comfort temperature.
 - **The plugin asks Warmup what a room is doing before it acts on it:** before a
-  temperature on its own or Heat without one in `permanent` mode, and before
-  Heat in `timed` mode, unless it changed the room itself less than 15 seconds
-  earlier. It used to go by the last poll, so a room turned off in the Warmup app
-  since then could be switched on. If Warmup cannot be read, nothing is sent and
-  Home shows an error. If Warmup reports no mode for a room, a temperature on its
-  own is refused.
+  temperature on its own or Heat without one in `permanent` mode, before Heat in
+  `timed` mode, and before Frost Protection off in either, unless it changed the
+  room itself less than 15 seconds earlier. It used to go by the last poll, so a
+  room turned off in the Warmup app since then could be switched on. If Warmup
+  cannot be read, nothing is sent and Home shows an error. If Warmup reports no
+  mode for a room, a temperature on its own is refused.
+- **The Frost Protection and Vacation switches take their turn.** A switch waits
+  for the changes to rooms already being sent, and later changes wait for it. In
+  one request, such as a scene, the switch is sent first, and of two switches the
+  one going off. With a switch going on, a room's Off in the same request is not
+  sent; Heat and Auto are.
+- **A held temperature ends when Frost Protection is turned off**, as every room
+  goes back to its schedule.
 - **Going back to 3.x does not release held rooms.** Set them to Auto first.
 - **In both modes, Heat acts on the last change made.** It was judged from the
   last reading, so Heat soon after Off in a room that had an override sent
@@ -60,6 +67,16 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   that the Element Wi-Fi accepts the command but does not lock its screen.
   That has not been checked with the corrected command, so try the lock on
   your thermostat before you rely on it.
+- **A switch and a change to a room no longer overtake each other.** Both were
+  sent at once, so a scene such as "Frost Protection off, bedroom Off" could end
+  with the bedroom on its schedule, and a change still on its way could take a
+  room back out of Frost Protection.
+- **A reading from before a switch no longer turns its tile back.** A switch is
+  now followed by the same two read-backs as a change to a room.
+- **Frost Protection off no longer puts every room on its schedule when no room
+  is in Frost Protection.** It asks Warmup first, unless the plugin changed every
+  room itself in the last 15 seconds, and sends nothing if none is. If Warmup
+  cannot be read, Home shows an error.
 - **A change that seemed to fail no longer misleads the next one.** A change can
   fail and still have been made. The plugin went by what it had seen before, so
   Heat could send nothing and Home be told it was done. After a failure it now

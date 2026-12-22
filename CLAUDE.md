@@ -63,6 +63,9 @@ homebridge-warmup4ie-v2/
 │   │   ├── roomNow(p, acc)                       What a write's turn is judged on: a write under 15 s old, else a reading
 │   │   ├── readForDecision(p, notBefore)         The reading decisions are made on, shared by those made together
 │   │   ├── sendMode(p, acc, mode, write)         A mode write, recorded by what came of it
+│   │   ├── joinQueues(p)                         Puts one step's switches and room changes in the queues, switches first
+│   │   ├── writeSwitch(p, spec, on, rooms)       A switch at its turn; records the mode each room was left in
+│   │   ├── mayBeInFrost(p, rooms)                Whether Frost Protection off has anything to do
 │   │   ├── rememberHold(p, room, requestedAt)    Keeps the temperature of a hold a reading shows
 │   │   ├── roomSetChanged(p, rooms)             Cheap add/remove check that gates a poll-tick reconcile
 │   │   ├── enqueueAccessoryWrite(p, acc, task)   Serializes cloud writes per accessory (ordering)
@@ -122,6 +125,7 @@ homebridge-warmup4ie-v2/
 │   │   ├── failed-start.test.js              Refused changes and retries until a start succeeds
 │   │   ├── room-state.test.js                What a write is judged on, and what Heat holds
 │   │   ├── random.test.js                    Seeded random runs against the simulated Warmup
+│   │   ├── switches.test.js                  The Frost Protection and Vacation switches
 │   │   ├── poll.test.js                      getStatus refreshes/replaces cache
 │   │   ├── error-recovery.test.js            Failed poll + 401 token-refresh sequence
 │   │   ├── platform-state.test.js            Missing config, failed bootstrap, multi-instance isolation
@@ -168,7 +172,7 @@ homebridge-warmup4ie-v2/
    - Live but not cached → `new api.platformAccessory(name, uuid)`; attach services; `api.registerPlatformAccessories(plugin, alias, [acc])`.
    - Cached but not live → `api.unregisterPlatformAccessories(plugin, alias, [acc])` + drop from Map.
 6. Polling: single `setInterval` at `refresh` seconds. Each tick: `await thermostats.getStatus()` (GraphQL fetch) → `rooms.forEach(updateAccessoryState)` looks up the accessory by UUID and pushes characteristics + refreshes `accessory.context.room`.
-7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setRoomFixed` in `permanent` mode / `setTargetTemperature` in `timed` mode). Writes to one room go one at a time, and whatever depends on the room's state is decided when the write's turn comes: `roomNow` goes by the last mode write if Warmup accepted it under 15 s ago (`KEEP_HOLD_AFTER_WRITE_MS`), and otherwise by a reading from `readForDecision`, requested now, or up to `SHARED_READING_MS` (2 s) earlier for another room, and after a write not before `STALE_AFTER_WRITE_MS`. Only a temperature alone in `permanent` mode, Heat without a temperature to hold, and `timed` Heat need one. If it fails or lacks the room, nothing is sent. A write that fails or is answered `false` is recorded as unknown. Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules two read-backs, `REFRESH_AFTER_WRITE_MS` (2 s) and `SECOND_REFRESH_AFTER_WRITE_MS` (15 s) later, through the same `readAndPush()` as the poll; a newer write restarts both. A reading of a room requested before its latest write settled, or less than `STALE_AFTER_WRITE_MS` (1.5 s) after, is ignored for that room (timed with `performance.now()`).
+7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setRoomFixed` in `permanent` mode / `setTargetTemperature` in `timed` mode). Writes to one room go one at a time (the changes asked in one synchronous step, which is how HomeKit delivers a request, join the queues together in `joinQueues`), and whatever depends on the room's state is decided when the write's turn comes: `roomNow` goes by the last mode write if Warmup accepted it under 15 s ago (`KEEP_HOLD_AFTER_WRITE_MS`), and otherwise by a reading from `readForDecision`, requested now, or up to `SHARED_READING_MS` (2 s) earlier for another room, and after a write not before `STALE_AFTER_WRITE_MS`. Only a temperature alone in `permanent` mode, Heat without a temperature to hold, and `timed` Heat need one. If it fails or lacks the room, nothing is sent. A write that fails or is answered `false` is recorded as unknown. A switch write (`enqueueSwitchWrite` → `writeSwitch`) takes a turn in every room's queue. Of one step's changes the switches go first, one going off before one going on, and a room's Off asked with a switch going on is skipped once Warmup has accepted the switch. It records the mode it left each room in (`modeAfter`: `anti_frost`, `schedule`, `holiday`, and unknown after Vacation off) and counts as a write to every room and to both switch tiles. Frost Protection off needs a reading too (`mayBeInFrost`), and sends nothing when no room is in frost. Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules two read-backs, `REFRESH_AFTER_WRITE_MS` (2 s) and `SECOND_REFRESH_AFTER_WRITE_MS` (15 s) later, through the same `readAndPush()` as the poll; a newer write restarts both. A reading of a room requested before its latest write settled, or less than `STALE_AFTER_WRITE_MS` (1.5 s) after, is ignored for that room (timed with `performance.now()`).
 8. Token expiry (HTTP 401, REST code 100/102/103, GraphQL "token"/"auth"/"unauthorized"/"forbidden" message) triggers one re-auth + retry per request via `_authenticatedGraphQL`.
 9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears a waiting start, the poll interval and any unsent temperatures with their timers (avoids zombie callbacks firing after Homebridge has stopped). The write queues stay: what is in them is still sent, in order, and nothing is read for it.
 
@@ -310,9 +314,12 @@ behaviour). It changes behaviour for existing users, hence a major.
 `timed` mode sends what 3.x sends, except that Off beats a temperature and Heat
 goes by what the room is doing now.
 
-**Not built:** Frost Protection and Vacation leave the plugin's record of a
-room's mode alone, so a write under 15 s old is still believed after a switch;
-"until next heating period".
+**Switches, in both modes:** each is one request for the whole house, taken in
+turn with the changes to rooms (see "How it runs", point 7). Frost Protection off
+ends every hold, so it is sent only when some room may be in frost.
+
+**Not built:** restoring holds after Frost Protection or Vacation; "until next
+heating period".
 
 **Gate, passed on 2026-12-22** ([results](.agents/handoffs/permanent-hold.md#write-test-2026-12-22),
 one room): `deviceFixed` holds in Warmup, and the wall thermostat went on showing
@@ -557,6 +564,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/integration/failed-start.test.js` | Changes are refused until a start succeeds; the retry waits; refused credentials; `shutdown()` |
 | `test/integration/room-state.test.js` | What a write is judged on (the last write or a reading), shared readings, readings that fail, what Heat holds, and stopping |
 | `test/integration/random.test.js` | 1000 random runs from fixed seeds; a run that breaks a rule is printed with its steps. `RANDOM_SEED=n` runs one alone |
+| `test/integration/switches.test.js` | The two switches: their order among room changes, what they leave the plugin believing, when Frost Protection off is sent, and the tiles around them |
 | `tools/probe-fields.js` | Maintainer-only. Probes candidate GraphQL fields against a real account, one field group per query so a gateway rejection isolates itself. Produced the 2026-08-28 field survey. Excluded from the npm tarball. |
 | `docs/research/permanent-hold.md` | Research behind the 4.0 permanent hold and display settings. Excluded from the npm tarball. |
 | `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness, the lock query and an override running out on one room, then restores it. Excluded from the npm tarball. |

@@ -51,6 +51,8 @@ const STALE_AFTER_WRITE_MS = 1500;
 const KEEP_HOLD_AFTER_WRITE_MS = 15000;
 // The oldest reading one room's decision shares with another's.
 const SHARED_READING_MS = 2000;
+// The entry, among the rooms' writes, that stands for the two switch tiles.
+const SWITCH_TILES = 'switch tiles';
 const HOLD_MODES = ['permanent', 'timed'];
 const DEFAULT_REFRESH_SECONDS = 60;
 const MIN_REFRESH_SECONDS = 30;
@@ -239,6 +241,9 @@ function warmup4iePlatform(log, config = {}, api) {
   // the releases of those waiting to take one. See readForDecision.
   this._sharedReading = null;
   this._pauses = new Set();
+  // {switches, changes} — what has been asked in the current synchronous step,
+  // until it joins the queues. See joinQueues.
+  this._step = null;
   // Map<UUID, {temperatures, written}> — a Heat that a temperature sent with it
   // can still join. See holdForHeat.
   this._openHeats = new Map();
@@ -448,7 +453,7 @@ warmup4iePlatform.prototype = {
         updateAccessoryState(this, room);
         rememberHold(this, room, requestedAt);
       });
-      pushLocationSwitchStates(this);
+      pushLocationSwitchStates(this, requestedAt);
     } catch (err) {
       this.log.error('Warmup poll failed:', err.message);
     } finally {
@@ -812,7 +817,7 @@ async function handleTargetHeatingCoolingSet(platform, accessory, value) {
     switch (value) {
       case 0: { // Off — per-room since v3 (was location-wide in v2 due to API limit)
         platform._openHeats.delete(accessory.UUID);
-        const off = enqueueAccessoryWrite(platform, accessory, () => sendOff(platform, accessory));
+        const off = enqueueAccessoryWrite(platform, accessory, () => sendOff(platform, accessory), { off: true });
         openDropWindow(platform, accessory, 'Off', off);
         await off;
         break;
@@ -875,9 +880,7 @@ async function roomNow(platform, accessory) {
   const written = recentMode(platform, accessory.UUID);
   if (written) return roomFor(accessory, cached, written);
 
-  const last = platform._lastModes.get(accessory.UUID);
-  const reading = await readForDecision(platform,
-    last ? last.settledAt + STALE_AFTER_WRITE_MS : -Infinity);
+  const reading = await readForDecision(platform, readableFrom(platform, accessory.UUID));
   if (!reading) return roomFor(accessory, cached, null);      // Homebridge is stopping
 
   const room = reading.rooms.find((other) => other.roomId === accessory.context.roomId);
@@ -902,6 +905,12 @@ function roomFor(accessory, room, runMode) {
 function recentMode(platform, accessoryUuid) {
   const last = platform._lastModes.get(accessoryUuid);
   return last && performance.now() - last.settledAt < KEEP_HOLD_AFTER_WRITE_MS ? last.mode : null;
+}
+
+// The earliest a reading requested for a room shows the last write to it.
+function readableFrom(platform, accessoryUuid) {
+  const last = platform._lastModes.get(accessoryUuid);
+  return last ? last.settledAt + STALE_AFTER_WRITE_MS : -Infinity;
 }
 
 // A reading for a decision, requested no earlier than `notBefore`. Decisions
@@ -1263,33 +1272,91 @@ function roomSetChanged(platform, rooms) {
 // mode tap can race a slider drag freely. If the responses arrive out of
 // order the device obeys the older one, the next poll reads that back, and
 // the user's change is silently lost with no error anywhere.
-function enqueueAccessoryWrite(platform, accessory, task) {
-  const key = accessory.UUID;
-  const previous = platform._writeChains.get(key) || Promise.resolve();
-  // Run `task` whichever way the previous write settled — one failure must
-  // not strand every subsequent write for that accessory.
-  const result = previous.then(task, task);
+function enqueueAccessoryWrite(platform, accessory, task, { off = false } = {}) {
+  const settled = markWrite(platform, accessory.UUID);
+  return new Promise((resolve, reject) => {
+    currentStep(platform).changes.push({ key: accessory.UUID, task, off, settled, resolve, reject });
+  });
+}
 
+// A switch write takes a turn in every room's queue, and counts as a write to
+// every room and to both switch tiles.
+function enqueueSwitchWrite(platform, spec, on) {
+  const rooms = [...platform.accessories.values()].filter((accessory) => !isLocationAccessory(accessory));
+  const keys = rooms.map((accessory) => accessory.UUID);
+  const marks = [...keys, SWITCH_TILES].map((key) => markWrite(platform, key));
+  return new Promise((resolve, reject) => {
+    const turn = { on, keys, accepted: false, resolve, reject };
+    turn.settled = () => marks.forEach((settled) => settled());
+    turn.run = async () => { turn.accepted = await writeSwitch(platform, spec, on, rooms); };
+    currentStep(platform).switches.push(turn);
+  });
+}
+
+// Puts a write that is waiting or running on the record, at once. Returns what
+// takes it off again.
+function markWrite(platform, key) {
   let writes = platform._roomWrites.get(key);
   if (!writes) {
     writes = { pending: 0, settledAt: -Infinity };
     platform._roomWrites.set(key, writes);
   }
   writes.pending++;
-  const settled = () => {
+  return () => {
     writes.pending--;
     writes.settledAt = performance.now();
     scheduleRefresh(platform);
   };
-  // Attached before the caller's own `await`, so the room is marked by the time
-  // HomeKit is answered. A failed write counts too: it may still have landed.
-  result.then(settled, settled);
+}
+
+// HomeKit's handlers for one request all run in one synchronous step, also across
+// accessories, so what is asked in a step joins the queues together, at its end.
+function currentStep(platform) {
+  if (!platform._step) {
+    platform._step = { switches: [], changes: [] };
+    Promise.resolve().then(() => joinQueues(platform));
+  }
+  return platform._step;
+}
+
+// The switches of a step go first, one going off before one going on, then the
+// changes to rooms in the order asked.
+function joinQueues(platform) {
+  const { switches, changes } = platform._step;
+  platform._step = null;
+
+  switches.sort((one, other) => Number(one.on) - Number(other.on));
+  switches.forEach((turn) => {
+    const before = turn.keys.map((key) => platform._writeChains.get(key));
+    joinQueue(platform, turn.keys, Promise.all(before).then(turn.run), turn);
+  });
+
+  const goingOn = switches.filter((turn) => turn.on);
+  changes.forEach((change) => {
+    // A room's Off asked along with a switch going on is not sent once Warmup
+    // has accepted the switch: the room is shown as Off already.
+    const task = change.off && goingOn.length
+      ? () => (goingOn.some((turn) => turn.accepted) ? undefined : change.task())
+      : change.task;
+    const previous = platform._writeChains.get(change.key) || Promise.resolve();
+    // Run `task` whichever way the previous write settled — one failure must
+    // not strand every subsequent write for that accessory.
+    joinQueue(platform, [change.key], previous.then(task, task), change);
+  });
+}
+
+// Makes `written` the latest write of these queues, and answers its caller.
+function joinQueue(platform, keys, written, { settled, resolve, reject }) {
+  // Attached first, so the room's record is up to date by the time the next write
+  // starts and HomeKit is answered. A failed write counts too: it may have landed.
+  written.then(settled, settled);
 
   // The stored tail is only a sequencer, so swallow rejections on it; an
   // unhandled one would take Homebridge down. Callers still see the real
-  // outcome through `result`.
-  platform._writeChains.set(key, result.catch(() => {}));
-  return result;
+  // outcome through `resolve` and `reject`.
+  const tail = written.catch(() => {});
+  keys.forEach((key) => platform._writeChains.set(key, tail));
+  written.then(resolve, reject);
 }
 
 // ---------------------------------------------------------------------------
@@ -1387,6 +1454,9 @@ const LOCATION_SWITCHES = [
     runModeSignal: 'holiday',
     description: 'Holiday mode — frost-low setpoint for a year. Cancel via the switch or the Warmup app.',
     disabledBy: 'disableVacationSwitch',
+    // The mode a write leaves every room in; only Warmup knows what each returns
+    // to after a holiday.
+    modeAfter: { on: 'holiday', off: null },
     enable: (thermostats) => thermostats.setLocationHoliday(),
     disable: (thermostats) => thermostats.clearLocationHoliday()
   },
@@ -1396,6 +1466,7 @@ const LOCATION_SWITCHES = [
     runModeSignal: 'anti_frost',
     description: 'Frost protection — minimum heating to prevent freezing.',
     disabledBy: 'disableFrostSwitch',
+    modeAfter: { on: 'anti_frost', off: 'schedule' },
     enable: (thermostats) => thermostats.setLocationFrost(),
     disable: (thermostats) => thermostats.clearLocationFrost()
   }
@@ -1469,23 +1540,63 @@ async function handleLocationSwitchSet(platform, spec, value) {
   platform.log.debug('Set %s → %s', spec.displayName, value);
   if (!platform.thermostats) throw notReadyError();
   try {
-    if (value) {
-      await spec.enable(platform.thermostats);
-    } else {
-      await spec.disable(platform.thermostats);
-    }
+    await enqueueSwitchWrite(platform, spec, Boolean(value));
   } catch (err) {
     platform.log.error('Set %s failed: %s', spec.displayName, err.message);
     throw asHapStatusError(err);
   }
 }
 
+// A switch's write at its turn. It ends by naming the mode each room was left
+// in, and returns whether Warmup accepted it.
+async function writeSwitch(platform, spec, on, rooms) {
+  // Turning Frost Protection off resumes the schedule of the whole house, which
+  // ends every hold, so it is not sent for nothing.
+  if (spec.kind === 'frost' && !on && !(await mayBeInFrost(platform, rooms))) return false;
+
+  let accepted = false;
+  try {
+    accepted = !answeredFalse(await (on ? spec.enable : spec.disable)(platform.thermostats));
+    if (!accepted) {
+      platform.log.warn('%s: Warmup answered false to the change, so it is not known whether it was made',
+        spec.displayName);
+    }
+  } finally {
+    const mode = accepted ? spec.modeAfter[on ? 'on' : 'off'] : null;
+    rooms.forEach((accessory) => recordMode(platform, accessory.UUID, mode));
+  }
+  return accepted;
+}
+
+// Whether any room may be under Frost Protection, judged as for any decision
+// about a room.
+async function mayBeInFrost(platform, rooms) {
+  const written = rooms.map((accessory) => recentMode(platform, accessory.UUID));
+  if (written.includes('anti_frost')) return true;
+  if (written.length && written.every(Boolean)) return false;
+
+  const unwritten = rooms.filter((accessory) => !recentMode(platform, accessory.UUID));
+  const reading = await readForDecision(platform,
+    Math.max(-Infinity, ...unwritten.map((accessory) => readableFrom(platform, accessory.UUID))));
+  if (!reading) return true;                  // Homebridge is stopping: send it
+  if (!reading.rooms.length) throw new Error('Warmup reports no rooms, so nothing was sent');
+
+  reading.rooms.forEach((room) => rememberHold(platform, room, reading.requestedAt));
+  return reading.rooms.some((room) => {
+    const mode = recentMode(platform, uuidForRoom(room.roomId)) || room.runMode;
+    return !mode || mode === 'anti_frost';
+  });
+}
+
 // Reflect actual location-mode state on the Switch characteristics. If any
 // room is in `holiday`/`anti_frost`, the corresponding switch is ON.
-function pushLocationSwitchStates(platform) {
+function pushLocationSwitchStates(platform, requestedAt) {
   // Guard once, up front: the old code checked `platform.thermostats` on the
   // first line and then dereferenced `._locId` unguarded on the next.
   if (!platform.thermostats || platform.thermostats._locId == null) return;
+  // Only a switch's own write makes a reading too old for the switch tiles: a
+  // room being changed must not freeze them.
+  if (isStaleReading(platform, SWITCH_TILES, requestedAt)) return;
   const locId = platform.thermostats._locId;
   const rooms = platform.thermostats.room || [];
   LOCATION_SWITCHES.forEach((spec) => {

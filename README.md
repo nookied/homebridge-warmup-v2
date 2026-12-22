@@ -203,8 +203,8 @@ A tile can be a polling interval old, and a room can be changed in the Warmup ap
 
 | `holdMode` | What looks first |
 |---|---|
-| `permanent` | A temperature on its own, and Heat without a temperature |
-| `timed` | Heat |
+| `permanent` | A temperature on its own, Heat without a temperature, and Frost Protection off |
+| `timed` | Heat, and Frost Protection off |
 
 - It does not ask when it changed the room itself less than 15 seconds ago: it goes by that change.
 - Rooms changed together share one reading.
@@ -232,6 +232,19 @@ At startup the plugin logs in to Warmup and reads your rooms. Until that has wor
 - A **refused email or password** is not tried again. Correct it in `config.json` and restart Homebridge; the log says so.
 - With the email or password missing from `config.json`, the plugin does not contact Warmup at all.
 
+### Vacation Mode and Frost Protection
+
+Both switches are for the whole house, not one room. A switch shows on when any room reports that mode.
+
+- **Frost Protection off is one command that returns the whole house to its schedule**, rooms that were held or Off included. A later Heat returns a room to the last temperature chosen for it. When no room is in Frost Protection, the plugin sends nothing.
+- **After Vacation Mode off, Warmup decides** what each room returns to.
+- To take one room out of either mode, choose **Heat** or **Auto** on it: the plugin sends that room a hold or its schedule. What Warmup does with that has not been checked on a real account.
+
+With other changes:
+
+- A switch waits for changes to rooms that are already being sent, and later changes wait for it. If Warmup is not answering, the switch goes out only after those requests have timed out, and the Home app can show **No Response** meanwhile.
+- When a scene reaches the plugin as one request, the switch is sent first and then the rooms; of two switches, the one going off goes first. With a switch going **on**, a room set to Off in that scene is not sent, as the room is shown as Off already. A room set to Heat or Auto still gets it. Whether the Home app sends a scene as one request has not been checked on a real home.
+
 ### Off is per-room (since v3.0)
 Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstream original) used a REST endpoint that turned off the entire location regardless of which room you tapped — v3 switched to the GraphQL transport which exposes a real per-room `deviceOff` operation. If you want the old whole-house off behaviour, build a HomeKit Scene that sets every thermostat to Off at once.
 
@@ -243,6 +256,7 @@ Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstre
 - **A temperature alone no longer heats a room that is Off.** It is kept for the next Heat, so add Heat to any scene or automation that relied on the temperature alone.
 - **Heat no longer resumes the schedule** — use Auto for that. In a room where nothing has been chosen yet, Heat holds the room's comfort temperature.
 - An override already running finishes on its own timer.
+- **A held temperature ends when Frost Protection is turned off**, as every room goes back to its schedule.
 - A temperature on its own, and Heat, can take a moment longer: the plugin first [asks Warmup](#when-the-plugin-asks-warmup-first) what the room is doing, and shows an error if it cannot.
 - Accessories, services and names are unchanged.
 - **Going back to 3.x does not release held rooms.** Set them to Auto first, or release them in the MyHeating app.

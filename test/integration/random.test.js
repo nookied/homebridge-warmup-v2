@@ -1,6 +1,7 @@
 // Random runs from fixed seeds: the real client against the simulated Warmup,
-// with changes from HomeKit, changes made elsewhere and requests that go wrong,
-// in any order. A run that breaks a rule is reported with its steps.
+// with changes from HomeKit (to rooms and to the two switches), changes made
+// elsewhere and requests that go wrong, in any order. A run that breaks a rule is
+// reported with its steps.
 //
 // RANDOM_RUNS sets how many runs, RANDOM_SEED runs one of them alone.
 
@@ -93,9 +94,11 @@ async function run(seed) {
     const before = warmup.requests.length;
     const promise = send(url, init);
     const { op, variables } = warmup.requests[before];
+    // A document for one room declares its id; the two for the whole house do not.
+    const oneRoom = PER_ROOM.includes(op) && String(JSON.parse(init.body).query).includes('$rid');
     if (WRITES.includes(op)) {
       say(`  sent ${warmup.sent().at(-1)}`);
-      if (PER_ROOM.includes(op) && !(Number.isInteger(variables.rid) && variables.rid > 0)) {
+      if (oneRoom && !(Number.isInteger(variables.rid) && variables.rid > 0)) {
         problems.push(`${op} without a room id`);
       }
       if (holdMode === 'timed' && op === 'deviceFixed') problems.push('timed mode sent a hold');
@@ -103,9 +106,11 @@ async function run(seed) {
     }
     const response = await promise;
     const text = await response.text();
-    if (PER_ROOM.includes(op) && response.ok) {
+    if (WRITES.includes(op) && response.ok) {
       const { data } = JSON.parse(text);
-      if (data && data[op] !== false) answered.set(variables.rid, Date.now());
+      if (data && data[op] !== false) {
+        (oneRoom ? [variables.rid] : ids).forEach((id) => answered.set(id, Date.now()));
+      }
     }
     return { ok: response.ok, status: response.status, text: async () => text };
   };
@@ -162,13 +167,31 @@ async function run(seed) {
       const id = pick(ids);
       call(`${short(id)}: lock`, plugin.lock(id, pick([0, 1])));
     },
+    switch: () => {
+      const kind = pick(['frost', 'vacation']);
+      const on = pick([true, false]);
+      call(`${kind} ${on ? 'on' : 'off'}`, plugin.flip(kind, on));
+    },
+    scene: () => {
+      const kind = pick(['frost', 'vacation']);
+      const on = pick([true, false]);
+      const changes = ids.filter(() => random() < 0.6).map((id) => [id, pick(Object.keys(MODES))]);
+      const writes = changes.map(([id, name]) => () => plugin.mode(id, MODES[name]));
+      const listed = pick(['first', 'last']);
+      writes[listed === 'first' ? 'unshift' : 'push'](() => plugin.flip(kind, on));
+      const step = `${kind} ${on ? 'on' : 'off'}, listed ${listed}, with `
+        + `${changes.map(([id, name]) => `${short(id)} ${name}`).join(', ') || 'no room'} in one request`;
+      changes.forEach(([id, name]) => askMode(id, name));
+      writes.forEach((write) => call(step, write()));
+    },
     outside: () => {
       const rid = pick(ids);
-      const op = pick(['deviceOff', 'deviceProgram', 'deviceFixed']);
+      const op = pick(['deviceOff', 'deviceProgram', 'deviceFixed', 'deviceFrost', 'deviceHoliday', 'cancelHoliday']);
+      const house = ['deviceFrost', 'deviceHoliday', 'cancelHoliday'].includes(op);
       const showAfter = pick([0, 0, 1400]);
-      say(`outside: ${op} on ${short(rid)}, shown after ${showAfter} ms`);
+      say(`outside: ${op} on ${house ? 'the house' : short(rid)}, shown after ${showAfter} ms`);
       outside = true;
-      warmup.apply(op, { rid, temperature: 170 }, { showAfter });
+      warmup.apply(op, house ? { temperature: 50 } : { rid, temperature: 170 }, { showAfter });
       outside = false;
     },
     trouble: () => {
@@ -199,7 +222,8 @@ async function run(seed) {
 
   const weighted = [
     'temperature', 'temperature', 'temperature', 'mode', 'mode', 'mode', 'together', 'together',
-    'lock', 'outside', 'outside', 'trouble', 'trouble', 'wait', 'wait', 'wait', 'wait', 'wait'
+    'switch', 'switch', 'scene', 'scene',
+    'lock', 'outside', 'outside', 'outside', 'trouble', 'trouble', 'wait', 'wait', 'wait', 'wait', 'wait', 'wait'
   ];
   const count = 8 + Math.floor(random() * 10);
   for (let step = 0; step < count; step++) await actions[pick(weighted)]();
@@ -209,6 +233,7 @@ async function run(seed) {
   const { platform } = plugin;
   if (platform._unsentTemperatures.size) problems.push('a temperature was left waiting');
   if ([...platform._roomWrites.values()].some((writes) => writes.pending)) problems.push('a queue was left busy');
+  if (platform._step) problems.push('a change was left out of the queues');
 
   platform.shutdown();
   restoreFetch();
