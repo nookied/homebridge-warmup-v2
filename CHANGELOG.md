@@ -65,6 +65,16 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   none, and in Warmup's schema a request for the first three without a room id
   is for every room in the location. All of them now refuse instead, as the
   permanent hold already did. No way for the plugin to lose a room id is known.
+- **A change made before the plugin has started is no longer reported as
+  done.** During login, after a failed start and with the email or password
+  missing, a change to a tile from an earlier run was answered with success and
+  nothing was sent. It is now refused, and Home shows an error.
+- **A failed start is tried again.** The plugin gave up until Homebridge was
+  restarted. It now tries again after 30 seconds, then after 1, 2, 4 and 8
+  minutes, then every 15. A refused email or password is not tried again: the
+  log says to correct it and restart. An account that returns no rooms counts
+  as a failed start too, so the two switches and the first room appear at a
+  later attempt, not at the next poll.
 - **Off now wins over a temperature sent with it.** A scene that sends a room
   Off together with a temperature now turns the room off. Before, it turned the
   room off and then heated it at that temperature for `duration` minutes, so an

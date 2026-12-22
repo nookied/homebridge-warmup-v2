@@ -205,6 +205,14 @@ new name on the next restart, not on the next poll. That's deliberate — the
 plugin would otherwise overwrite any rename you make in the Home app every 60
 seconds.
 
+### If the start fails
+
+At startup the plugin logs in to Warmup and reads your rooms. Until that has worked once, every change made in the Home app is refused with an error and nothing is changed in Warmup. Tiles from an earlier run stay in HomeKit.
+
+- A failed start — Warmup cannot be reached, answers with an error, or returns no rooms — is tried again after 30 seconds, then after 1, 2, 4 and 8 minutes, then every 15 minutes. No restart is needed.
+- A **refused email or password** is not tried again. Correct it in `config.json` and restart Homebridge; the log says so.
+- With the email or password missing from `config.json`, the plugin does not contact Warmup at all.
+
 ### Off is per-room (since v3.0)
 Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstream original) used a REST endpoint that turned off the entire location regardless of which room you tapped — v3 switched to the GraphQL transport which exposes a real per-room `deviceOff` operation. If you want the old whole-house off behaviour, build a HomeKit Scene that sets every thermostat to Off at once.
 
@@ -244,7 +252,7 @@ You're still on `homebridge-warmup4ie@0.0.14` or older. Uninstall it (`sudo npm 
 On `homebridge-warmup4ie@0.1.0` or `0.1.1`? That version has the broken `setRoomOff` body. Switch to this fork.
 
 ### "Not Responding" in Home app after a control action
-The Warmup API rejected the call (e.g. invalid credentials, expired token, server error). Check the Homebridge log for `Warmup API: ...` errors. This plugin surfaces API-level errors instead of swallowing them; that's intentional — the original plugin would silently report success.
+The Warmup API rejected the call (e.g. invalid credentials, expired token, server error). Check the Homebridge log for `Warmup API: ...` errors. A change is also refused while the plugin has not managed to start (see [If the start fails](#if-the-start-fails)). This plugin surfaces API-level errors instead of swallowing them; that's intentional — the original plugin would silently report success.
 
 ### Multi-location accounts
 This plugin uses the **first** Warmup location returned by the GraphQL `user.owned[]` query. If you have e.g. a primary residence + a holiday home on the same Warmup account, only the first one is exposed. Run a second Homebridge instance/child bridge with a different account to expose the other location.

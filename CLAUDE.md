@@ -44,13 +44,16 @@ homebridge-warmup4ie-v2/
 │   ├── index.js                      Homebridge entry; registerPlatform + dynamic-platform glue
 │   │   ├── module.exports(homebridge)        Captures hap.{Service,Characteristic,HapStatusError,HAPStatus,uuid} + platformAccessory
 │   │   ├── warmup4iePlatform                 Dynamic platform — registerPlatform(.., true)
-│   │   │   ├── configureAccessory(cached)        Stash cached PlatformAccessory in this.accessories Map
-│   │   │   ├── discoverDevices()                 Login + fetch rooms → reconcileAccessories
+│   │   │   ├── configureAccessory(cached)        Stash cached PlatformAccessory in this.accessories Map + bind its handlers
+│   │   │   ├── discoverDevices()                 Check the credentials, then attemptStart
+│   │   │   ├── attemptStart(failures)            New client: login + fetch rooms → reconcileAccessories
+│   │   │   ├── retryStart(err, failures)         Schedules the next attempt, unless the login was refused
 │   │   │   ├── reconcileAccessories(rooms)       Diff live vs cached → register/unregister/update deltas
 │   │   │   ├── startPolling()                    setInterval(getStatus + reconcile-if-changed + push); skips while a poll is in flight
-│   │   │   └── shutdown()                        Clear poll timer + unsent temperatures (api 'shutdown' event)
+│   │   │   └── shutdown()                        Clear retry + poll timers + unsent temperatures (api 'shutdown' event)
 │   │   ├── loadFakeGatoHistory()                Deferred fakegato require — skipped entirely by disableHistory
 │   │   ├── attachAccessoryServices(p, acc, room) Idempotent service setup (Information/Thermostat/TemperatureSensor)
+│   │   ├── bindHandlers(p, acc)                  The .onSet handlers of a tile, for whichever services it has
 │   │   ├── pushRoomState(acc, room)              Updates HAP characteristics from a room snapshot
 │   │   ├── updateAccessoryState(p, room)         Looks up acc by UUID, refreshes context.room + pushRoomState
 │   │   ├── handleTargetHeatingCoolingSet         .onSet handler — Off/Heat/Auto switching
@@ -73,7 +76,7 @@ homebridge-warmup4ie-v2/
 │   └── lib/
 │       ├── warmup4ie.js                      Warmup cloud API client (class Warmup4IE)
 │       │   ├── _fetch(url, body, headers)            Generic POST helper, AbortSignal.timeout(20s)
-│       │   ├── _rest(body)                            REST POST → status.result success-gate
+│       │   ├── _rest(body)                            REST POST → status.result success-gate; the error carries errorCode
 │       │   ├── _graphql(query, variables)             GraphQL POST → errors[] gate
 │       │   ├── _authenticatedGraphQL(q, v)            Re-auth + retry once on token errors
 │       │   ├── _isTokenError(err)                     Pattern: HTTP 401, REST code 100/102/103, GraphQL "token"/"auth"
@@ -114,6 +117,7 @@ homebridge-warmup4ie-v2/
 │   │   ├── bootstrap.test.js                 REST login → GraphQL owned[] → callback
 │   │   ├── simulated-warmup.test.js          The simulated Warmup, driven through the real client
 │   │   ├── room-id.test.js                   No per-room call is sent without a room id
+│   │   ├── failed-start.test.js              Refused changes and retries until a start succeeds
 │   │   ├── poll.test.js                      getStatus refreshes/replaces cache
 │   │   ├── error-recovery.test.js            Failed poll + 401 token-refresh sequence
 │   │   ├── platform-state.test.js            Missing config, failed bootstrap, multi-instance isolation
@@ -130,6 +134,7 @@ homebridge-warmup4ie-v2/
 │   │   └── graphql.error.json
 │   ├── helpers.js                            stubFetch, stubGraphQLClient, sequencedFetch, makeResponse, loadFixture
 │   ├── simulated-warmup.js                   Stateful stand-in for the Warmup cloud; only `fetch` is replaced
+│   ├── simulated-homebridge.js               The smallest Homebridge the platform runs on, with cached tiles
 │   └── hbConfig/                             Sandbox Homebridge config for `npm run watch`
 │
 ├── .github/workflows/
@@ -151,9 +156,9 @@ homebridge-warmup4ie-v2/
 ## How it runs
 
 1. Homebridge calls `module.exports(homebridge)` → captures HAP types + `platformAccessory` ctor + `uuid` → `registerPlatform("homebridge-warmup4ie-v2", "warmup4ie", warmup4iePlatform, true)` (4th arg = dynamic).
-2. Homebridge instantiates `warmup4iePlatform(log, config, api)`. The constructor reads + clamps config, sets up `this.accessories: Map<UUID, PlatformAccessory>` and `this._unsentTemperatures: Map<UUID, UnsentTemperature[]>` (every temperature whose cloud call has not started; Off, `shutdown()` and a newer temperature all look there), and registers `api.on('didFinishLaunching', () => discoverDevices())` plus `api.on('shutdown', () => shutdown())`. It also reads `holdMode` and says in the log which one applies.
-3. For each accessory in Homebridge's on-disk cache, `configureAccessory(accessory)` is called synchronously — we stash it in `this.accessories` keyed by UUID. Service handlers are NOT bound here (we don't yet know if Warmup still has the room).
-4. After all `configureAccessory` calls, `didFinishLaunching` fires → `discoverDevices()` constructs `new Warmup4IE(this, cb)`. The lib's `_bootstrap` runs `_login` (REST userLogin → token) → `_fetchRooms` (GraphQL `user.owned[].rooms` → normalize → fill `this.room[]`). The token is stored on the instance (`this._token`) and rides as the `warmup-authorization` header on every GraphQL request.
+2. Homebridge instantiates `warmup4iePlatform(log, config, api)`. The constructor reads + clamps config, sets up `this.accessories: Map<UUID, PlatformAccessory>` and `this._unsentTemperatures: Map<UUID, UnsentTemperature[]>` (every temperature whose cloud call has not started; Off, `shutdown()` and a newer temperature all look there), leaves `this.thermostats` (the client) `null` until a start succeeds, and registers `api.on('didFinishLaunching', () => discoverDevices())` plus `api.on('shutdown', () => shutdown())`. It also reads `holdMode` and says in the log which one applies.
+3. For each accessory in Homebridge's on-disk cache, `configureAccessory(accessory)` is called synchronously — we stash it in `this.accessories` keyed by UUID and `bindHandlers` binds its `.onSet` handlers, before login. HAP reports a write to a characteristic with no handler as a success; a bound one refuses while `this.thermostats` is `null`. Services are not set up here (we don't yet know if Warmup still has the room).
+4. After all `configureAccessory` calls, `didFinishLaunching` fires → `discoverDevices()` → `attemptStart()` constructs `new Warmup4IE(this, cb)`. The lib's `_bootstrap` runs `_login` (REST userLogin → token) → `_fetchRooms` (GraphQL `user.owned[].rooms` → normalize → fill `this.room[]`). The token is stored on the instance (`this._token`) and rides as the `warmup-authorization` header on every GraphQL request. A start succeeds only with at least one room: then, and only then, the plugin takes up that client as `this.thermostats`. Anything else is a failed start, and `retryStart` tries again with a new client after `START_RETRY_SECONDS` (30 s, then 1, 2, 4 and 8 minutes, then every 15). Refused credentials (REST `errorCode` 101) are not retried.
 5. `reconcileAccessories(rooms)` diffs live rooms vs `this.accessories`:
    - Match by UUID (`api.hap.uuid.generate('warmup4ie:' + roomId)`) → reuse cached accessory; refresh services + handlers via `attachAccessoryServices`; `api.updatePlatformAccessories([acc])`.
    - Live but not cached → `new api.platformAccessory(name, uuid)`; attach services; `api.registerPlatformAccessories(plugin, alias, [acc])`.
@@ -161,7 +166,7 @@ homebridge-warmup4ie-v2/
 6. Polling: single `setInterval` at `refresh` seconds. Each tick: `await thermostats.getStatus()` (GraphQL fetch) → `rooms.forEach(updateAccessoryState)` looks up the accessory by UUID and pushes characteristics + refreshes `accessory.context.room`.
 7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setRoomFixed` in `permanent` mode / `setTargetTemperature` in `timed` mode). Writes to one room go one at a time, and whatever depends on the room's state is decided when the write's turn comes. Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules two read-backs, `REFRESH_AFTER_WRITE_MS` (2 s) and `SECOND_REFRESH_AFTER_WRITE_MS` (15 s) later, through the same `readAndPush()` as the poll; a newer write restarts both. A reading of a room requested before its latest write settled, or less than `STALE_AFTER_WRITE_MS` (1.5 s) after, is ignored for that room (timed with `performance.now()`).
 8. Token expiry (HTTP 401, REST code 100/102/103, GraphQL "token"/"auth"/"unauthorized"/"forbidden" message) triggers one re-auth + retry per request via `_authenticatedGraphQL`.
-9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears the poll interval and any unsent temperatures with their timers (avoids zombie callbacks firing after Homebridge has stopped).
+9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears a waiting start, the poll interval and any unsent temperatures with their timers (avoids zombie callbacks firing after Homebridge has stopped).
 
 ## API client cheat sheet
 
@@ -539,6 +544,8 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/simulated-warmup.js` | A stateful stand-in for the Warmup cloud, for tests that drive the real client with only `fetch` replaced. It can answer late, refuse, act without answering, show a change later, and be changed from outside. Where real behaviour has not been observed, its comments say what it assumes |
 | `test/integration/simulated-warmup.test.js` | Holds the simulated Warmup to what other tests rest on |
 | `test/integration/room-id.test.js` | Each per-room call with no usable room id sends nothing and rejects |
+| `test/simulated-homebridge.js` | A minimal Homebridge for running the platform with the real client. Like HAP, it reports a write to a characteristic with no handler as a success |
+| `test/integration/failed-start.test.js` | Changes are refused until a start succeeds; the retry waits; refused credentials; `shutdown()` |
 | `tools/probe-fields.js` | Maintainer-only. Probes candidate GraphQL fields against a real account, one field group per query so a gateway rejection isolates itself. Produced the 2026-08-28 field survey. Excluded from the npm tarball. |
 | `docs/research/permanent-hold.md` | Research behind the 4.0 permanent hold and display settings. Excluded from the npm tarball. |
 | `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness, the lock query and an override running out on one room, then restores it. Excluded from the npm tarball. |

@@ -54,6 +54,10 @@ const MAX_REFRESH_SECONDS = 600;
 const DEFAULT_DURATION_MINUTES = 60;
 const MIN_DURATION_MINUTES = 5;
 const MAX_DURATION_MINUTES = 1440;
+// The wait before a failed start is tried again; the last one repeats.
+const START_RETRY_SECONDS = [30, 60, 120, 240, 480, 900];
+// The REST errorCode for a wrong email or password, which no retry can mend.
+const CREDENTIALS_REFUSED = 101;
 
 let Service, Characteristic, HapStatusError, HAPStatus, PlatformAccessoryCtor, uuid;
 let FakeGatoHistoryService;
@@ -204,7 +208,9 @@ function warmup4iePlatform(log, config = {}, api) {
   this.disableHistory = Boolean(config.disableHistory);
 
   // Runtime state — persists for the lifetime of this platform instance only.
+  // The client, once a start has succeeded; until then every change is refused.
   this.thermostats = null;
+  this._startTimer = null;
   // Map<UUID, PlatformAccessory> — populated by configureAccessory at startup
   // (cached) and by discoverDevices (live). Both old + new entries live here.
   this.accessories = new Map();
@@ -250,35 +256,43 @@ function warmup4iePlatform(log, config = {}, api) {
 warmup4iePlatform.prototype = {
 
   // Called by Homebridge for each accessory loaded from its on-disk cache.
-  // We just stash the PlatformAccessory; service handlers get bound during
-  // discoverDevices once we know what's still live on the Warmup side.
+  // Handlers are bound here, before login: HAP reports a write to a
+  // characteristic with no handler as a success. Services are set up during
+  // discovery, once we know what's still live on the Warmup side.
   configureAccessory: function (accessory) {
     debug('configureAccessory: restoring cached %s (%s)', accessory.displayName, accessory.UUID);
     this.accessories.set(accessory.UUID, accessory);
+    bindHandlers(this, accessory);
   },
 
   discoverDevices: function () {
     if (!hasRequiredConfig(this)) {
       this.log.error('Warmup4ie is not configured: username and password are required.');
-      // Cached accessories stay registered (HomeKit shows them as "Not
-      // Responding") — that's better than ripping them out of users' rooms
-      // because of a transient config typo.
+      // Cached accessories stay registered and refuse changes — that's better
+      // than ripping them out of users' rooms because of a transient config typo.
       return;
     }
 
+    this.attemptStart(0);
+  },
+
+  // One attempt to log in and read the rooms, with a client of its own that the
+  // plugin takes up only once it has rooms.
+  attemptStart: function (failures) {
+    this._startTimer = null;
     this.log.info('Logging into warmup4ie...');
 
-    this.thermostats = new Warmup4IE(this, (err, rooms) => {
-      // Arriving after shutdown(), this must not register or start polling.
+    const client = new Warmup4IE(this, (err, rooms) => {
+      // Arriving after shutdown(), this must not register, start polling or
+      // try again.
       if (this._stopped) return;
-      if (err) {
-        this.log.error('Warmup login/initial fetch failed:', err.message);
-        // Keep cached accessories visible. We'll retry at next Homebridge
-        // restart; in the meantime the polling loop is not started.
-        this.thermostats = null;
+      // No rooms at all is a failed start too: the cached tiles stay.
+      if (err || !rooms.length) {
+        this.retryStart(err, failures);
         return;
       }
 
+      this.thermostats = client;
       this.log.info('Found %s room(s)', rooms.length);
       logSensorModes(this, rooms);
       this.reconcileAccessories(rooms);
@@ -286,6 +300,18 @@ warmup4iePlatform.prototype = {
       this.reconcileLocationAccessories();
       this.startPolling();
     });
+  },
+
+  retryStart: function (err, failures) {
+    if (err && Number(err.errorCode) === CREDENTIALS_REFUSED) {
+      this.log.error('Warmup refused the username or password: %s. Correct them in config.json '
+        + 'and restart Homebridge.', err.message);
+      return;
+    }
+    const seconds = START_RETRY_SECONDS[Math.min(failures, START_RETRY_SECONDS.length - 1)];
+    this.log.error('Warmup login/initial fetch failed: %s. Trying again in %s seconds.',
+      err ? err.message : 'Warmup returned no rooms', seconds);
+    this._startTimer = setTimeout(() => this.attemptStart(failures + 1), seconds * 1000);
   },
 
   // Compute the desired set of accessories from `rooms`, then issue
@@ -431,6 +457,8 @@ warmup4iePlatform.prototype = {
 
   shutdown: function () {
     this._stopped = true;
+    clearTimeout(this._startTimer);
+    this._startTimer = null;
     if (this._pollTimer) {
       clearInterval(this._pollTimer);
       this._pollTimer = null;
@@ -544,8 +572,7 @@ function attachAccessoryServices(platform, accessory, room) {
   }
 
   thermo.getCharacteristic(Characteristic.TargetHeatingCoolingState)
-    .setProps({ validValues: [0, 1, 3] })
-    .onSet((value) => handleTargetHeatingCoolingSet(platform, accessory, value));
+    .setProps({ validValues: [0, 1, 3] });
 
   // Only narrow the bounds when the device actually reported a sane range.
   // `normalizeRoom` already defaults a missing range, so this is belt-and-
@@ -562,7 +589,6 @@ function attachAccessoryServices(platform, accessory, room) {
       room.roomName, room.minTemp, room.maxTemp
     );
   }
-  targetTempChar.onSet((value) => handleTargetTemperatureSet(platform, accessory, value));
 
   thermo.getCharacteristic(Characteristic.CurrentTemperature)
     .setProps({ minValue: -100, maxValue: 100 });
@@ -588,8 +614,6 @@ function attachAccessoryServices(platform, accessory, room) {
     if (!lockService) {
       lockService = accessory.addService(Service.LockMechanism, `${room.roomName} Lock`);
     }
-    lockService.getCharacteristic(Characteristic.LockTargetState)
-      .onSet((value) => handleChildLockSet(platform, accessory, value));
     // Group the lock under the thermostat in Apple Home (one tile, expandable
     // into "+ Lock"). Without this they show as two separate tiles in the room.
     // `addLinkedService` is idempotent — safe to call on cached accessories.
@@ -629,11 +653,38 @@ function attachAccessoryServices(platform, accessory, room) {
     }
   }
 
+  bindHandlers(platform, accessory);
+
   // Initial state push.
   accessory.context.roomId = room.roomId;
   showReading(platform, accessory, room);
 
   debug('attachAccessoryServices for %s done', room.roomName);
+}
+
+// The HomeKit handlers of a tile, for whichever of these services it has. Bound
+// to cached tiles before login and again when services are set up.
+function bindHandlers(platform, accessory) {
+  const thermo = accessory.getService(Service.Thermostat);
+  if (thermo) {
+    thermo.getCharacteristic(Characteristic.TargetHeatingCoolingState)
+      .onSet((value) => handleTargetHeatingCoolingSet(platform, accessory, value));
+    thermo.getCharacteristic(Characteristic.TargetTemperature)
+      .onSet((value) => handleTargetTemperatureSet(platform, accessory, value));
+  }
+
+  const lockService = accessory.getService(Service.LockMechanism);
+  if (lockService) {
+    lockService.getCharacteristic(Characteristic.LockTargetState)
+      .onSet((value) => handleChildLockSet(platform, accessory, value));
+  }
+
+  const sw = accessory.getService(Service.Switch);
+  const spec = LOCATION_SWITCHES.find((candidate) => candidate.kind === accessory.context.kind);
+  if (sw && spec) {
+    sw.getCharacteristic(Characteristic.On)
+      .onSet((value) => handleLocationSwitchSet(platform, spec, value));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1182,9 +1233,9 @@ function asHapStatusError(err) {
   return new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
 }
 
-// Bootstrap failed (Warmup unreachable, bad credentials, etc.) — HAP throws a
-// "Not Responding" pill rather than a silent no-op, which would let HomeKit
-// believe a Set succeeded when it didn't even leave the host.
+// No start has succeeded (Warmup unreachable, bad credentials, etc.) — HAP
+// throws a "Not Responding" pill rather than a silent no-op, which would let
+// HomeKit believe a Set succeeded when it didn't even leave the host.
 function notReadyError() {
   return new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
 }
@@ -1242,15 +1293,13 @@ function ensureLocationSwitch(platform, locId, spec) {
     .setCharacteristic(Characteristic.SerialNumber, `warmup4ie-${spec.kind}-${locId}`)
     .setCharacteristic(Characteristic.FirmwareRevision, PLUGIN_VERSION);
 
-  let sw = accessory.getService(Service.Switch);
-  if (!sw) {
-    sw = accessory.addService(Service.Switch, spec.displayName);
+  if (!accessory.getService(Service.Switch)) {
+    accessory.addService(Service.Switch, spec.displayName);
   }
-  sw.getCharacteristic(Characteristic.On)
-    .onSet((value) => handleLocationSwitchSet(platform, spec, value));
 
   accessory.context.kind = spec.kind;
   accessory.context.locId = locId;
+  bindHandlers(platform, accessory);
 
   if (isNew) {
     platform.log.info('Adding %s switch', spec.displayName);

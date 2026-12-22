@@ -243,7 +243,10 @@ class Warmup4IE {
   async _rest(body) {
     const json = await this._fetch(REST_URL, body);
     if (json.status && json.status.result !== 'success') {
-      throw new Error(`Warmup API: ${restErrorDetail(json)}`);
+      const error = new Error(`Warmup API: ${restErrorDetail(json)}`);
+      // Kept apart from the message: a refused login is not tried again.
+      error.errorCode = restErrorCode(json);
+      throw error;
     }
     return json;
   }
@@ -505,10 +508,7 @@ function normalizeRoom(r) {
 // an unmapped failure is still diagnosable from the Homebridge log.
 function restErrorDetail(json) {
   const status = (json && json.status) || {};
-  // Modern payloads carry `response.errorCode`; the v2-era REST surface put
-  // it at `status.code` (the shape TOKEN_ERROR_PATTERN still matches on).
-  // `??` rather than `||` so a legitimate code 0 is not discarded.
-  const code = (json && json.response && json.response.errorCode) ?? status.code;
+  const code = restErrorCode(json);
   const prose = json.message || status.message || REST_ERROR_MESSAGES[code];
   if (prose && code != null) return `${prose} (errorCode ${code})`;
   if (prose) return prose;
@@ -523,6 +523,13 @@ function requireRoomId(roomId) {
   if (!Number.isInteger(roomId) || roomId <= 0) {
     throw new Error(`Warmup: no room id (${roomId}), so nothing was sent`);
   }
+}
+
+// Modern payloads carry `response.errorCode`; the v2-era REST surface put it at
+// `status.code` (the shape TOKEN_ERROR_PATTERN still matches on). `??` rather
+// than `||` so a legitimate code 0 is not discarded.
+function restErrorCode(json) {
+  return json?.response?.errorCode ?? json?.status?.code;
 }
 
 // Coerce a Warmup temperature field to a number of tenths of °C, or `null`
