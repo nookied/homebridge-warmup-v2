@@ -14,8 +14,8 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
 - **Warmup refused the child-lock command.** The plugin's lock and unlock
   query named no field of the `Room` that `deviceAdvanced` returns, so Warmup
   answered HTTP 409 and HomeKit showed an error. The query now selects `id`,
-  and Warmup accepts it. That was checked by re-sending a thermostat's current
-  lock value; no screen has yet been seen to lock.
+  and Warmup accepts it. A thermostat has been seen to lock and unlock from
+  HomeKit with this change.
 
   **This can change what your automations do.** A scene or automation that
   sets the lock fails on 3.13.2. With this release its command reaches Warmup,
