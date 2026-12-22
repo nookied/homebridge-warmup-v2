@@ -1074,3 +1074,5 @@ Commit `fdc4bb2`, built by Sonnet. By a fresh Claude Opus session that did not b
 
 **Owed:** a live test of `comfortTemp` in the query and of `deviceFixed` with an operation name; the row G hardware list; `QA_TESTS.md` still describes 3.x (row F).
 
+**Host check, 2026-12-22:** the owner locked and unlocked a thermostat from HomeKit on the Homebridge host running this build, and reported that both worked. The log showed no child-lock error. The lead's security read of `8a3b3d6` was accepted, with the README sentence it asked for added in the next commit.
+
