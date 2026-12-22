@@ -10,8 +10,10 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's brief of queue row 13](#leads-brief-of-queue-row-13): a beta channel in the release workflow
 - [Lead's brief of row A2](#leads-brief-of-row-a2): readings taken just after a write
 - [Lead's brief of row C](#leads-brief-of-row-c): the permanent hold
-- [Lead's read of row C](#leads-read-of-row-c), [the sorting](#leads-sorting-of-the-read-of-row-c) and [the correction's brief](#leads-brief-of-row-cs-correction)
-- [Lead's brief of row D](#leads-brief-of-row-d): Frost Protection and Vacation
+- [Lead's read of row C](#leads-read-of-row-c) and [the sorting](#leads-sorting-of-the-read-of-row-c)
+- [Lead's sorting of queue rows 26 and 27](#leads-sorting-of-queue-rows-26-and-27), [four questions for the owner](#questions-for-the-owner) and [the brief of the pass](#leads-brief-of-queue-rows-21-22-26-and-27) (row D)
+- [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature
+- [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
@@ -30,14 +32,17 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 | A2 | A reading taken just after a write is not shown, and a second read-back follows. Found by the [write test](#write-test-2026-12-22) | Not small | — | [Below](#leads-brief-of-row-a2) |
 | C | `holdMode`, the `deviceFixed` call, and the new meaning of temperature, Heat and Auto | Hard to undo (3, 4); hard (c: client, handlers and config change together) | A2, and the answer about the wall display | [Below](#leads-brief-of-row-c) |
 | C2 | The countdown counts down (queue row 19) | Not small | D | [Below](#leads-brief-of-queue-row-19) |
-| D | Frost Protection and Vacation: a switch tap counts for every room at once, and the README says that holds end with Frost Protection | Hard to undo (3, 4) | C and [its correction](#leads-brief-of-row-cs-correction) | [Below](#leads-brief-of-row-d) |
+| D | One pass: what a room is doing, what Heat holds, the Frost Protection and Vacation switches, a start that fails (queue rows 21, 22, 26, 27) | Hard; hard to undo (3, 4) | C, and four [answers](#questions-for-the-owner) for its second half | [Below](#leads-brief-of-queue-rows-21-22-26-and-27) |
+| H | The Vacation temperature (queue row 30) | Hard to undo (3) | D | [Below](#leads-brief-of-queue-row-30) |
+| I | Standby brightness as a light (queue row 24) | Hard to undo (2, 3, 4) | D | [Below](#leads-brief-of-queue-row-24) |
+| J | Holds survive Frost Protection and Vacation (queue row 11) | Hard to undo (3, 4) | D, and the [whole-house check](#frost-and-vacation-check) | After the check |
 | E | Child lock: every command is refused today, because the query lacks its sub-selection (queue row 18) | Hard to undo (4) | The owner's choice of release | [Below](#leads-brief-of-queue-row-18) |
-| F | Release text: CHANGELOG entry, README, QA checklist | Small | C2, and 3.13.3 merged into `research` | [Below](#leads-brief-of-row-f) |
+| F | Release text: CHANGELOG entry, README, QA checklist | Small | C2, H, I and J | [Below](#leads-brief-of-row-f) |
 | G | QA checklist on a real Homebridge host, then the lead's security read of the whole push, then a beta before the final release ([decision 9](../decisions.md)) | Gate | F, and the release workflow change (queue row 13) | — |
 
 Status and order are in [the queue](../queue.md).
 
-One writer at a time: A, B, A2, C, D and C2 all change `src/index.js`, so they run in that order. E touches only the client and texts and can go at any point.
+One writer at a time: A, B, A2, C, D, C2, H, I and J all change `src/index.js`, so they run in that order. E touches only the client and texts and can go at any point.
 
 A and B change nothing about how long a temperature lasts. They fix faults that 3.13.2 has today and do not depend on the hardware result. They ship with 4.0, not as a 3.x patch ([decision 4](../decisions.md)).
 
@@ -708,7 +713,7 @@ Rests on decisions 1, 6, 7, 8, 10, 11 and 15. The table and the order of the cho
 **When a decision is made**
 
 3. **At the write's turn in the room's queue,** not when HomeKit calls. Off may be accepted or refused in between, and the answer depends on it.
-4. **What the room is doing** is the mode of the last write the plugin had accepted for it, until a reading that is not stale replaces it. A failed write leaves it as it was; the read-back settles it. (Changed for Heat by [the correction](#leads-brief-of-row-cs-correction).)
+4. **What the room is doing** is the mode of the last write the plugin had accepted for it, until a reading that is not stale replaces it. A failed write leaves it as it was; the read-back settles it. (Replaced by [the pass](#leads-brief-of-queue-rows-21-22-26-and-27), points 1 and 2.)
 5. **`holiday` and `anti_frost` count as Off, `fixed` as held, `override` as an override, everything else as on schedule.**
 
 **Requests that belong together, in `permanent` mode**
@@ -912,7 +917,7 @@ A fresh Claude session that did not build it.
 
 # Lead's read of row C
 
-Security read of `fdc4bb2`, built by Sonnet: **accepted.** Nothing in it blocks the next row. It should not be released without [the correction](#leads-brief-of-row-cs-correction) and [row D](#leads-brief-of-row-d).
+Security read of `fdc4bb2`, built by Sonnet: **accepted.** Nothing in it blocks the next row. It should not be released without [the pass](#leads-brief-of-queue-rows-21-22-26-and-27).
 
 **Checked**
 
@@ -929,158 +934,37 @@ Security read of `fdc4bb2`, built by Sonnet: **accepted.** Nothing in it blocks 
 
 | Finding | Sorted as |
 |---|---|
-| 1. A temperature lost when Heat arrives with the minimum, in one of two orders | Fault, small: [correction](#leads-brief-of-row-cs-correction) |
-| 2. Heat and the minimum as two requests hold the minimum | Evidence owed, from the owner: queue row 14 shows whether Apple Home sends them apart. If it does, it goes back to the owner with options |
-| 3. Frost Protection or Vacation from the switch is not on record | Fault: [row D](#leads-brief-of-row-d) |
-| 4. Heat after an Off that timed out but took effect sends nothing | Fault, and mine: point 4 of the brief asked for it. [Correction](#leads-brief-of-row-cs-correction) |
+| 1. A temperature lost when Heat arrives with the minimum, in one of two orders | Fault, small: [the pass](#leads-brief-of-queue-rows-21-22-26-and-27) |
+| 2. Heat and the minimum as two requests hold the minimum. (In one request: [question 2](#questions-for-the-owner)) | Evidence owed, from the owner: queue row 14 shows whether Apple Home sends them apart. If it does, it goes back to the owner with options |
+| 3. Frost Protection or Vacation from the switch is not on record | Fault: [the pass](#leads-brief-of-queue-rows-21-22-26-and-27) |
+| 4. Heat after an Off that timed out but took effect sends nothing | Fault, and mine: point 4 of the brief asked for it. In [the pass](#leads-brief-of-queue-rows-21-22-26-and-27) |
 | 5. A restart within seconds of a new hold may keep the older temperature | Not a fault: once a reading shows the new hold, it replaces the older temperature |
-| 6. A change made in the Warmup app since the last poll is not known yet | Not a fault: any polling plugin has this, for at most `refresh` seconds |
+| 6. A change made in the Warmup app since the last poll is not known yet | **A fault after all:** a hold made on such a reading does not end by itself. [Sorted again](#leads-sorting-of-queue-rows-26-and-27) |
 | 7. Under Frost Protection a tile may show something other than the minimum | Evidence owed, from the owner at row G: what the tile shows while Frost Protection is on. Decision 19 does not cover another value, so if there is one, the owner chooses |
 
 The builder's three interpretations are right as built.
 
 **Found while checking 3 and 4,** run offline with the real client:
 
-- **A switch tap overtakes changes still queued for a room.** Off, Heat, then Frost Protection last: Frost is sent first and the room ends up held. 3.13.2 also sends the switch at once. Row D.
-- **A reading already under way puts the switch back.** Frost Protection is on in Warmup and its switch shows Off until the next reading. Row D.
+- **A switch tap overtakes changes still queued for a room.** Off, Heat, then Frost Protection last: Frost is sent first and the room ends up held. 3.13.2 also sends the switch at once.
+- **A reading already under way puts the switch back.** Frost Protection is on in Warmup and its switch shows Off until the next reading.
 - **Finding 4 is easier to hit than it reads.** HomeKit gives up after 9 s and the request after 20 s. A Heat tapped in between waits behind Off, is answered with success, sends nothing, and the room stays Off. No Warmup timeout of this kind has been observed.
 
-**Order:** the correction, row D, C2, F, then G. The correction and row D can be one run with two commits.
+**Order:** [the pass](#leads-brief-of-queue-rows-21-22-26-and-27), C2, queue rows 30 and 24, row 11, F, then G.
 
 # Lead's brief of row C's correction
 
-**Two gaps in what Heat does, in `permanent` mode only.** `timed` stays as built. Hard to undo (list items 3 and 4), like the row it corrects.
-
-## Files
-
-`src/index.js`, `test/integration/platform-state.test.js`. No text changes: neither behaviour is described anywhere.
-
-## Held to
-
-1. **Heat takes a temperature that was replaced in the same request.** A room is Off, 21° is still waiting, and one request brings the minimum and Heat. Whichever is listed first, the room is held at 21°. A value replaced by an *earlier* request, as in a slider drag, stays gone.
-2. **Heat does not trust "held" after a failed write.** This replaces the last sentence of point 4 in [row C's brief](#leads-brief-of-row-c). If a mode or temperature write to the room failed since the last accepted write or accepted reading, Heat in a held room sends its hold instead of nothing. If the failed write never took effect, that only repeats the hold.
-3. A temperature alone after a refused Off still holds, as row C's test 5 has it. A failed child-lock write changes nothing here.
-
-## Tests
-
-Shown failing first:
-
-1. Point 1 in both orders. One order passes today and must keep passing.
-2. A held room, Off that fails, Heat queued behind it: one hold at the kept temperature. The same after a failed Auto.
-
-A drag that ends at the minimum, then Heat as a later request, still holds the kept or comfort temperature. That passes today.
-
-## Stop and report
-
-If any existing test has to change. A trial version of this correction and row D together passed all 550 unchanged.
-
-## Evidence owed
-
-The tests failing before and passing after, and the gate.
-
-## Read by
-
-The session that reads row D.
-
----
+**Replaced** by the [brief of queue rows 21, 22, 26 and 27](#leads-brief-of-queue-rows-21-22-26-and-27), before anything was built from it.
 
 # Lead's brief of row D
 
-**Frost Protection and Vacation, tapped in HomeKit, count for every room at once.** Hard to undo (list items 3 and 4): it changes when a whole-house command is sent. Rests on decisions [5, 11 and 15](../decisions.md).
-
-## Why
-
-The two switches write past the rooms' queues and leave no trace in the plugin. Run offline at `fdc4bb2`:
-
-| Done in HomeKit | Today | Wanted |
-|---|---|---|
-| Frost Protection on, then 21° alone in a room | The room is held at 21° and leaves frost, against decision 11 | The room stays in frost; 21° is kept |
-| Frost Protection on, then Heat in a room that was held | Nothing is sent, HomeKit is told it worked | The room is held |
-| Off, Heat, then Frost Protection last | Frost is sent first; the room ends up held | Frost is sent last |
-| Frost Protection on while a reading is under way | The switch goes back to Off until the next reading | It stays on |
-
-## Files
-
-`src/index.js`, `test/integration/platform-state.test.js`, README, CLAUDE.md, CHANGELOG. Not the client: what is sent stays the same.
-
-## Held to
-
-**The write, in both modes**
-
-1. **A switch write joins the queue of every room.** It starts when the changes already queued have finished, whether they worked or not, and later changes to any room wait for it. Join all queues in one synchronous step, so that two switches tapped together cannot wait for each other.
-2. **It is still one request for the whole house,** the same as today. No extra `deviceProgram` after `cancelHoliday`, and nothing per room.
-3. **It counts as a write to every room and to both switches,** in one place: readings under way or requested too soon are ignored for them, the 15 s rule for a kept temperature applies, and the two read-backs follow.
-4. **A temperature still in its 300 ms wait does not hold the switch up.** It has its turn after the switch. In `permanent` mode it is then kept for the next Heat; in `timed` it goes out, as in 3.x.
-
-**What the rooms are doing afterwards, once Warmup has accepted it**
-
-| Switch | Every room counts as, until a reading replaces it |
-|---|---|
-| Frost Protection on | `anti_frost` |
-| Frost Protection off | `schedule`: that is what the plugin sends |
-| Vacation on | `holiday` |
-| Vacation off | `holiday`, still. Only Warmup knows what each room returns to. This way Heat always sends something, and a temperature alone cannot switch on a room that was Off |
-
-5. A switch write that fails changes no room's mode. It counts as a failed write to each room, as in [the correction](#leads-brief-of-row-cs-correction).
-6. The kept temperature is not touched by either switch.
-
-**A switch tile** follows a reading only if that reading is not too old for the switch itself. A single room being changed must not freeze the switches.
-
-**Texts**
-
-7. README, a short section on the two switches under "Behaviour": both apply to the whole house. Turning Frost Protection off puts every room on its schedule, including rooms that were held or Off; Heat then holds the room's last chosen temperature again. After Vacation, Warmup decides what each room returns to. A temperature alone leaves a room in either mode as it is; Heat or Auto takes that room out. What Warmup does with that Heat or Auto has not been seen on a thermostat, so say what the plugin sends, not more.
-8. README, "Upgrading from 3.x": one line saying that a hold ends when Frost Protection is turned off.
-9. CHANGELOG: the four rows above as fixes, in plain words. CLAUDE.md: "How it runs" point 7, and the "Not built" paragraph of the 4.0 section.
-
-## A consequence
-
-A switch tap can now wait for a room's change that is still on its way. A request that hangs is given up after 20 s, so Frost Protection can be sent that much later, while HomeKit says "No Response" after 9 s. It is still sent. Without the wait, the older change could undo it. If Homebridge stops meanwhile, the switch write is treated as Off is (decision 15).
-
-## Guards already in the code
-
-Four tests cover the switches: on and off call the right method, the state follows each poll, and two on registration. None covers order, readings under way or the rooms' record. All four passed unchanged in the trial.
-
-## Tests
-
-In `permanent` mode unless named. 1 to 6 are shown failing first; 7 and 8 pass today and must keep passing:
-
-1. The four rows of the table under "Why". Rows 2 to 4 also in `timed`, where Heat in a held room resumes the schedule.
-2. A temperature 100 ms before Frost Protection: kept, not sent.
-3. Frost Protection on, then off, then Heat straight away in a room that had been held: a hold at the kept temperature.
-4. Vacation off, then a temperature alone before the next reading: kept, not sent. Then Heat: a hold at that temperature.
-5. Both switches tapped in the same moment, with a room write pending: all three finish, in order.
-6. A switch write that fails: the caller gets the error, no room's mode changes, the rooms are read back, and later changes still go out.
-7. A room whose slider is being dragged does not stop a reading from updating the switches.
-8. One switch hidden, then both: nothing throws, and room changes work.
-
-## Upgrade
-
-No setting, accessory or name changes. Turning a switch on or off sends what it sent in 3.x.
-
-## Not in this row
-
-Restoring holds after Frost Protection (queue row 11). What Vacation leaves behind. What a tile shows under either mode (finding 7, row G).
-
-## Stop and report
-
-- If an existing test has to change.
-- If a switch write could be sent twice, or a room's queue could stay blocked after it.
-
-## Evidence owed
-
-- The tests failing before and passing after, and the gate.
-- The table under "Why" repeated with the real client and only `fetch` replaced.
-- **On hardware, at row G,** together with [row C's list](#owed-at-row-g-for-row-c): what a tile shows while Frost Protection is on, and that Frost Protection off returns the rooms to their schedule. It affects the whole house, so only the owner can run it.
-
-## Read by
-
-A fresh Claude session that did not build it, not Fable. Then the lead's security read, or that session's if Opus builds.
+**Replaced** by the [brief of queue rows 21, 22, 26 and 27](#leads-brief-of-queue-rows-21-22-26-and-27), before anything was built from it.
 
 ---
 
 # Lead's brief of row F
 
-**The release text of 4.0, and a checklist that matches it.** Small, texts only. It waits for the correction, D and C2, and for 3.13.3 to be merged into `research`, because all of them change the same texts.
+**The release text of 4.0, and a checklist that matches it.** Small, texts only. It waits for every other row, because all of them change the same texts.
 
 ## Files
 
@@ -1088,7 +972,7 @@ CHANGELOG, README, `QA_TESTS.md`, CLAUDE.md. The roadmap and the queue are the o
 
 ## Held to
 
-1. **CHANGELOG: one entry for 4.0,** above 3.13.3. What changes for someone upgrading comes first: temperatures stay, a temperature alone no longer heats an Off room, Heat no longer follows the schedule, how to keep the old behaviour, and that going back to 3.x does not release held rooms. Then the fixes. The GitHub release shows the whole file, so the top has to stand on its own.
+1. **CHANGELOG: one entry for 4.0.** The child-lock fix, written as 3.13.3, moves into it, because 3.13.3 is not released on its own. What changes for someone upgrading comes first: temperatures stay, a temperature alone no longer heats an Off room, Heat no longer follows the schedule, how to keep the old behaviour, and that going back to 3.x does not release held rooms. Then the fixes. The GitHub release shows the whole file, so the top has to stand on its own.
 2. **Name and date.** The entry is headed `4.0.0-beta.0` for the first beta, dated the day it is tagged. Later betas add to it, and the final release renames it to `4.0.0`.
 3. **Say only what was seen.** The entry names what no thermostat has shown yet, from row G's list as it then stands. A sentence that row G later proves wrong is corrected before the final release.
 4. **README, a short paragraph on the beta,** which is removed again at the final release: install `homebridge-warmup4ie-v2@beta`, expect rough edges, report on GitHub. To go back: set held rooms to Auto, then install `@latest`. After 4.0.0 the `beta` name still points at the last beta, so testers move with `@latest`.
@@ -1113,6 +997,310 @@ It still describes 3.x. These lines fail on a correct 4.0:
 ## Read by
 
 The overseer, as for any small row. Row G is the real test of the checklist.
+
+---
+
+# Lead's sorting of queue rows 26 and 27
+
+From the review of 2026-12-22, with the [CTO's proposed rules](roadmap.md). "Run" means reproduced here offline: the real plugin and client, with a simulated Warmup. Nothing was tried on a thermostat.
+
+| Fault | Sorted as |
+|---|---|
+| A temperature alone holds a room that was turned off in the Warmup app or on the wall since the last poll. Run | In the pass, [question 1](#questions-for-the-owner). I had sorted this as not a fault after the read of row C. That was wrong: decision 6 says the room stays Off, and here the hold lasts until someone notices |
+| A write that failed but took effect: a later Heat or temperature is not sent, and HomeKit is told it worked. Run, in both modes | In the pass |
+| Warmup shows an Off late, a read-back undoes the plugin's record, and a temperature turns the room on. Run with a 3 s delay; 1.4 s is the most seen | In the pass |
+| A room with no reported mode counts as on schedule. Run | In the pass |
+| Heat with the minimum temperature holds the minimum for good in a room that is not Off, and remembers it. Run | In the pass, [question 2](#questions-for-the-owner) |
+| Off, schedule, override and child lock are sent without a room id if there is none, which reaches the whole house | In the pass |
+| After a hold that failed but took effect, Heat uses the temperature before it. Run | In the pass |
+| The two switches: no order, no record, a reading puts them back. Run | In the pass, [questions 3 and 4](#questions-for-the-owner) |
+| A failed or empty start: taps are answered with success and nothing is sent, until Homebridge restarts. The same during login. Run | In the pass (row 26) |
+| Frost Protection off with no room in frost puts every room on its schedule. Run | In the pass (row 26) |
+| Stopping clears the rooms' queues, so a late change could overtake | In the pass: one line goes |
+| Warmup answers `false` instead of `true` | In the pass, but only a warning and a fresh look at the room. What `false` means has never been seen, so HomeKit still gets success, as today |
+| No test notices if the slider's wait is no longer restarted | In the pass: one test |
+| Several rooms log in again at once when the token ends | Later. It matters only if a new login ends older tokens, which is not known. Each retry already uses the newest token |
+| A maximum lowered in Warmup is not picked up until a restart | Rejected for now: it needs a range change while running, and the kept temperature is already checked against the new range |
+| Off, tapped on its own, takes a room out of Frost Protection | Rejected: the approved table says Off means Off. Only the scene is changed, by question 3 |
+| The tile of an Off room jumps back after a temperature | Queue row 15 |
+| Upgrade notes, documents, publishing, probe script | Queue rows 23, 28, 29 and 17 |
+
+**The CTO's rules**
+
+| Rule | Taken? |
+|---|---|
+| After a failed write the mode is unknown until a fresh reading | Yes, after any failure. A refusal costs one extra reading, and telling the two apart would need a list of error texts |
+| On an unknown mode nothing is skipped | **Changed.** "Skip nothing" would send a temperature alone to a room that may be Off, against decision 6. The plugin reads the room first, then follows the table |
+| No reported mode is unknown, not on schedule | Yes |
+| Every per-room call requires a room id | Yes |
+| The switches share the rooms' order and record | Yes |
+| A failed start: capped back-off, never on refused credentials, taps refused | Yes |
+
+# Questions for the owner
+
+Each goes beyond the approved table. The brief is written for the recommended answers, and says what changes otherwise.
+
+**1. Should the plugin look before it acts on a room?** It matters for a temperature on its own and for Heat without a temperature.
+
+| | What happens |
+|---|---|
+| Today | It goes by the last poll, up to a minute old (`refresh`). A room turned off in the Warmup app in that minute is switched on and held |
+| **A (recommended)** | It asks Warmup first, unless it changed the room itself in the last 15 s. That took about 0.4 s in the write test, and 1.5 s more after a change that failed. If Warmup cannot be read, nothing is sent and HomeKit shows an error |
+| B | It asks only after a change that failed. No other delay, and the case above stays |
+
+Neither covers a change on the wall thermostat fully: it took up to a minute to reach Warmup itself.
+
+**2. Heat arrives with the room's minimum temperature, usually 5 °C, in a room that is not Off.** A scene saved while a tile showed Off can send that. Decision 19 settled it only for a room that is Off.
+
+| | What happens |
+|---|---|
+| Today | The room is held at 5 °C until someone changes it, and later Heats return to 5 °C |
+| **A (recommended)** | The minimum never counts as a choice for Heat, whatever the room is doing: Heat uses the last chosen or the comfort temperature. Setting 5 °C on its own in a heated room still holds 5 °C |
+| B | As today |
+
+**3. A scene switches Frost Protection or Vacation and changes rooms too.**
+
+| | What happens |
+|---|---|
+| Today | Everything is sent at once. "Frost off, bedroom Off" can end with the bedroom on its schedule; "Frost on, every room Off" can end with no room in frost |
+| **A (recommended)** | The switch goes first, then the rooms. "Frost off, bedroom Off" leaves the bedroom Off. With a switch that goes *on*, a room's Off is not sent, because the room is already shown as Off; so the whole house stays in frost. A room set to Heat or Auto still gets it |
+| B | In the order they arrive, which depends on how Apple Home lists them |
+
+This works when they come in one request. Whether Apple Home does that is part of queue row 14.
+
+**4. A switch is tapped while a room's change is still on its way.**
+
+| | What happens |
+|---|---|
+| Today | The switch is sent at once. The older change can arrive after it and take that room out of frost |
+| **A (recommended)** | The switch waits its turn. Normally that is not noticeable. If Warmup hangs, it is sent about 20 s later for each request that hangs, while HomeKit shows "No Response" after 9 s |
+| B | As today |
+
+# Lead's brief of queue rows 21, 22, 26 and 27
+
+**One pass: the plugin knows what a room is doing before it acts, and says so when it does not.** Hard, and hard to undo (list items 3 and 4). It replaces my earlier briefs of row C's correction and row D. Rests on decisions 5, 6, 8, 10, 11, 15, 19, 20 and 23, and on the answers to the [four questions](#questions-for-the-owner).
+
+A trial of all of it, in a scratch copy, changed or added about 190 lines of `src/index.js`. It is not a build and was not kept.
+
+## Files
+
+`src/index.js`, `src/lib/hold.js`, `src/lib/warmup4ie.js`, their tests, a simulated Warmup under `test/`, README, CLAUDE.md, CHANGELOG. No setting changes.
+
+## Held to
+
+**What a room is doing**
+
+1. **One record per room: the mode of the plugin's last write, and when it was settled.** A write that failed for any reason, or was answered `false`, is recorded as unknown. Child lock is not a mode and is not recorded.
+2. **A decision that depends on the room is made at its turn in the queue, from the first of these that applies:**
+
+   | Situation | Go by |
+   |---|---|
+   | The last write was accepted less than 15 s ago | That write, even if a reading says otherwise |
+   | Homebridge is stopping | Nothing is read; the room counts as unknown |
+   | Anything else | A reading requested now. After a write, not before 1.5 s have passed since it settled |
+
+   Reuse the two existing constants for 15 s and 1.5 s.
+3. **Which decisions depend on it:** a temperature alone in `permanent` mode; Heat without a usable temperature, in both modes; Frost Protection off. Nothing else reads first. Heat with a temperature, Off, Auto and Vacation are sent without looking.
+4. **Rooms deciding at the same moment share one reading,** at most 2 s old and never older than point 2 allows. A scene over six rooms costs one.
+5. That reading is used for the decision even though a change to the room is pending, and it updates the kept temperature under the usual 15 s rule. It does not move the tile; the read-back does.
+6. **If the reading fails, or no longer has the room,** nothing is sent, the caller gets an error, and it is logged.
+7. **If Warmup reports no mode for the room:** Heat still sends its hold (`timed`: the schedule). A temperature alone is refused with an error, because the plugin can neither promise to hold it nor to keep the room Off.
+
+**What Heat holds**
+
+8. **The room's minimum is never what Heat holds** (question 2): not when sent with Heat, not when kept, not from a running override or the comfort temperature. A reading that shows a hold at the minimum does not become the kept temperature.
+9. **The kept temperature is stored when a hold is sent,** not when it is accepted: it is what was asked for, and the hold may have taken effect.
+10. **Heat takes a temperature that was replaced in the same request.** A room is Off, 21° is still waiting, and one request brings the minimum and Heat: the room is held at 21° whichever is listed first. A value replaced by an earlier request, as in a slider drag, stays gone.
+
+**Frost Protection and Vacation, in both modes**
+
+11. **A switch write takes a turn in every room's queue.** It starts when the changes already queued are done, whether they worked or not, and later changes wait for it. Join all queues in one synchronous step.
+12. **Within one request the switch goes first,** wherever it is listed, then the rooms' changes. Of two switches, the one going off goes first. Everything HomeKit sends in one request arrives in one synchronous step, also across accessories; run against HAP-NodeJS 0.11.2 and 2.4.0.
+13. **A room's Off sent in the same request as a switch going on is not sent** once Warmup has accepted the switch. Its caller gets success. If the switch fails, the Off is sent.
+14. **The record afterwards:** Frost on, `anti_frost`. Frost off, `schedule`. Vacation on, `holiday`. Vacation off, unknown, because only Warmup knows what each room returns to. A failure, unknown.
+15. **Frost Protection off sends nothing when no room is in frost.** The caller gets success and the rooms' records stay as they are. If any room is in frost, it is sent for the whole house, as today.
+16. **It counts as a write to every room and to both switch tiles:** the same guards against old readings, and the same two read-backs. A switch tile ignores a reading that is too old for the switch itself; one room being changed must not freeze it.
+17. **What is sent stays the same:** one request for the house, nothing after `cancelHoliday`.
+18. **Room for queue row 11.** Write the switch's turn as one function that ends by naming the mode each room was left in. Row 11 will then add a hold per room inside that turn, and only it will differ by room. Build nothing else for it: no memory of earlier modes, no setting.
+
+**A start that fails**
+
+19. **Handlers are bound to the cached tiles before login,** and every change is refused until a start has succeeded: with an error, never with success. The same when the credentials are missing.
+20. **A failed start is tried again** after 30 s, then 1, 2, 4 and 8 minutes, then every 15. **Not when Warmup refuses the credentials** (error 101): the log says to correct them and restart.
+21. **No rooms at all is a failed start too.** Cached tiles stay.
+22. Each attempt uses a new client, and the plugin uses it only once it has rooms. `shutdown()` stops the retries.
+
+**The client**
+
+23. **Every per-room call refuses to send without a room id,** a positive whole number, with one shared check. The documents stay as they are. The whole-house calls keep their own.
+
+**Stopping**
+
+24. `shutdown()` no longer clears the queues. What [decision 15](../decisions.md) lists is still sent, in order. A Heat that has to decide then sends its hold without reading.
+
+**Texts**
+
+25. README: what happens when Warmup cannot be read, after a failed start, and with a wrong password. A short section on the two switches: both are for the whole house; Frost Protection off puts every room on its schedule, held and Off rooms included, and Heat then returns to the last chosen temperature; after Vacation, Warmup decides. Heat or Auto takes one room out. What Warmup does with that has not been seen, so say what the plugin sends, not more.
+26. "Upgrading from 3.x": a hold ends when Frost Protection is turned off. (Row 11 changes this and the section above.)
+27. CHANGELOG: each fault as a fix, in plain words. CLAUDE.md: "How it runs" points 2, 3 and 7, the config of the 4.0 section, and its "Not built" paragraph.
+
+## If the owner answers otherwise
+
+| Answer | Change |
+|---|---|
+| 1B | Point 2, last row: read only when the record is unknown or the mode is missing; otherwise go by the later of the last write and the last reading |
+| 2B | Point 8 goes; decision 19 stays as built |
+| 3B | Points 12 and 13 go |
+| 4B | Point 11 goes, and with it 12 and 13. The records and guards stay |
+
+## Existing tests that change
+
+In the trial 9 of 554 failed, in `hold.test.js` and `platform-state.test.js`. Only these may change:
+
+| Test | Allowed |
+|---|---|
+| "50, on the edge of the range, counts" | The minimum no longer counts (point 8) |
+| "a temperature alone in a room in … mode is kept for the next Heat", three | Two readings instead of one |
+| "a temperature 400 ms after an Off still on its way, which is then refused" | More time before the same hold |
+| "timed: a Heat that sends nothing still lets a temperature just after Off through" | More time before the same override |
+| "a rejected write leaves what the room was doing as it was, and keeps nothing" | Rewritten for points 1 and 9: the next Heat holds the 22° that failed |
+| "a reading that arrives while a hold is waiting or being sent is ignored" | The room it compares with. That the tile does not move stays asserted |
+| "keeps the room for a temperature still waiting, until the next reading" (in `permanent`) | The temperature is refused if the reading no longer has the room (point 6). That the tile stays is still asserted |
+
+## Tests
+
+**First, a simulated Warmup** in `test/`, driven through the real client with only `fetch` replaced. It can answer late, refuse, take effect without answering, show a change later, and be changed from outside. The review's faults only show with one.
+
+Shown failing first, each as a sequence that checks what was sent, how the room ended and what every caller got:
+
+1. Every row marked "Run" in the [sorting](#leads-sorting-of-queue-rows-26-and-27).
+2. Point 2, each row of its table. A second temperature within 15 s of the first causes no extra reading.
+3. Six rooms changed at once: one reading.
+4. A reading that fails, and one without the room.
+5. Point 10, in both orders.
+6. The scenes of question 3, with the switch listed first and last. Vacation off and Frost on together, both ways.
+7. A switch behind a slow room change; a switch that fails, after which the rooms' changes still go out; a room's slider being dragged while a reading updates the switches.
+8. Frost Protection off: no room in frost, one room in frost, and straight after it was turned on.
+9. Start: two failures then success; no rooms then success; refused credentials; a tap during login and after a failure; `shutdown()` during the wait.
+10. Each per-room call without a room id.
+11. Heat queued behind a slow Off when Homebridge stops.
+12. A slider moved several times within 1.2 s sends one hold. It passes today; show that it fails without the timer's restart.
+
+Then a random run with a fixed seed: no temperature alone turns on a room that is Off, every write has its room, every caller is answered, nothing is left in a queue. The trial ran 920 of these. Three were flagged. Two were traced and are within the rules: a Heat asked for before the room was turned off outside, and a shared reading under 2 s old. The third did not come back when the seed was run again, so the builder's version must print the steps of any run it flags.
+
+## Upgrade
+
+No new setting. The four answers change what a tap does, so the CHANGELOG lists them for someone coming from 3.x, together with the retry and the refused taps.
+
+## Not in this row
+
+Restoring holds (queue row 11). What an Off tile shows (15). The countdown (19). The Vacation temperature (30).
+
+## Stop and report
+
+- If a test outside the table above has to change.
+- If a change could be sent twice, or a queue could stay blocked.
+- If a reading would be needed for anything not named in point 3.
+
+## Order of work
+
+Four commits, each with the gate green and its own texts:
+
+1. The simulated Warmup, and the client's room check (point 23).
+2. The start (19 to 22).
+3. The record, the reading and Heat (1 to 10, and 24). Waits for answers 1 and 2.
+4. The switches (11 to 18). Waits for answers 3 and 4.
+
+**1 and 2 depend on none of the four answers** and can be built first. One read covers all four.
+
+## Evidence owed
+
+- The tests failing before and passing after, and the gate.
+- The table of [row C](#row-c-planned) run again over HTTP against HAP-NodeJS, and one scene with a switch and two rooms in one request.
+- **On hardware, at row G:** how long a temperature change takes from tap to tile; a room turned off in the app and then given a temperature in Home; a scene with a switch and rooms. For the last, the debug log shows whether it arrives as one request (queue row 14).
+
+## Read by
+
+A fresh Claude session that did not build it, not Fable. Then the lead's security read, or that session's if Opus builds.
+
+---
+
+# Lead's brief of queue row 30
+
+**A setting for the Vacation temperature.** Hard to undo (item 3). After the pass above, which changes the same switch.
+
+## Files
+
+`src/index.js`, `config.schema.json`, tests, README, CLAUDE.md, CHANGELOG. The client already takes a temperature.
+
+## Held to
+
+1. `vacationTemperature`, in °C, default **5**, from 5 to 30 in steps of 0.5. That is the range the client falls back on; a room's own limits may be narrower.
+2. Absent or empty means 5. A value outside the range, or not a number, means 5 too, with one warning. It is not moved to the nearest limit: a typing error like 210 must not heat an empty house to 30 °C.
+3. It is used when the switch goes on. Changing it does not touch a Vacation that is already running.
+4. The length stays 365 days, ended by the switch.
+5. With the default, the request is the same as today.
+6. The schema and README say that it is for the whole house, and that `disableVacationSwitch` makes it unused. The switch's own description no longer promises a frost-low temperature.
+
+**A consequence:** a room on Vacation shows as Off with this temperature on its tile. Decision 6 is unaffected.
+
+## Tests
+
+Shown failing first: 12.5 is sent as 125. Then absent, empty, 5, 4.9, 210, a word; and that a Vacation already running is left alone when the plugin restarts with another value. "setLocationHoliday: deviceHoliday with default 5°C × 365 days" must stay as it is.
+
+## Evidence owed
+
+The tests and the gate. **On hardware:** no temperature other than 5 °C has been tried. Set one for the [whole-house check](#frost-and-vacation-check) and read a room back.
+
+## Read by
+
+As the pass above.
+
+---
+
+# Lead's brief of queue row 24
+
+**The thermostat's standby brightness as a dimmable light, off by default.** One light per thermostat. Hard to undo (items 2, 3 and 4). Rests on decisions 21, 23 and 25. Standby is how bright the screen is while nobody uses it. After the pass above, because both change the rooms' queue.
+
+## One thing to see before the release
+
+**What does level 0 do?** Levels go from 0 to 10; the write test only set standby to 9. The brief builds "Off" as 0. On one thermostat, once it is built: turn the light off. Does the screen go dark, does a touch wake it, and does "On" bring the old level back?
+
+| Level 0 | What follows |
+|---|---|
+| Dark, and wakes on touch | As built |
+| Still lit | As built, and the README says the screen stays faintly lit |
+| Refused, or does not wake | Not released like this; back to the owner |
+
+## Files
+
+`src/lib/warmup4ie.js`, `src/index.js`, `config.schema.json`, tests and fixtures, README, CLAUDE.md, CHANGELOG.
+
+## Held to
+
+1. **The write:** `deviceAdvanced` with `brightnessStandby` and `{ id }`, as the probe sent it, but with the room id declared `Int!`. Same room check as every per-room call.
+2. **The room query** gains only `brightnessStdby`, under `parameters`. That is its name for reading; for writing it is `brightnessStandby`. An account that refuses the field would lose every poll, so it needs a live test before release.
+3. **A light on the thermostat's own accessory,** added like the lock, with a fixed subtype and the name `<room> Screen`. It is not linked to the thermostat: linking broke renaming in 3.10.3.
+4. **Ten steps:** HomeKit's percentage in steps of 10. A room that reports no level gets no light, and a level outside 0 to 10 is not shown.
+5. **Writes go through the room's queue,** with the slider's 300 ms wait. On and a brightness in one request are one write. They are no mode: they leave the room's record alone and never cause a reading first.
+6. **The setting is `enableScreenBrightness`, off by default.** Turning it off removes the light at the next start, like `disableChildLock`.
+7. The README says that "turn off all the lights" dims the screens, and that some models may accept the command and ignore it. Only one device has been tried.
+
+## Tests
+
+Shown failing first: the exact document and variables; 70 % sent as 7; Off sends 0, then On returns to the last level above 0, or 5 if none is known; On with 40 % in one request, both orders; a drag sends once; the setting off, then on, then off again; a room without the field; a brightness change between a hold and a Heat changes nothing about either.
+
+## Upgrade
+
+Nothing changes for anyone who does not turn it on.
+
+## Evidence owed
+
+The tests and the gate; the live API tests; and on one thermostat: the light moves the screen, and a level set on the thermostat shows in Home after a poll.
+
+## Read by
+
+As the pass above.
 
 ---
 
