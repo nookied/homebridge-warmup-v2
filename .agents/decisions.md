@@ -12,3 +12,6 @@ Decisions that shape the project, newest last. Neutral wording; the owner's own 
 | 6 | 2026-12-22 | 4.0: a temperature arrives on its own in a room that is Off | The room stays Off; the temperature is used at the next Heat |
 | 7 | 2026-12-22 | 4.0: Auto and a temperature arrive together | Auto counts; the temperature is ignored |
 | 8 | 2026-12-22 | 4.0: Heat arrives while a timed override is running | The override's temperature becomes a permanent hold |
+| 9 | 2026-12-22 | Is there a beta release before 4.0 final? (asked in the CTO session, relayed by it) | Yes, a beta first. The workflow change, the channel name, the beta's length and every tag push still need their own go-ahead |
+| 10 | 2026-12-22 | 4.0: what does Heat hold when no temperature has been chosen? (asked in the CTO session, relayed by it) | The room's Warmup comfort temperature. A temperature the owner chose comes first |
+| 11 | 2026-12-22 | Does decision 6 also cover a room under Frost Protection or Vacation? (asked in the CTO session, relayed by it) | Yes, the same as Off: a temperature on its own leaves the room as it is, and is used at the next Heat. Heat or Auto still takes that room out, as an explicit choice |

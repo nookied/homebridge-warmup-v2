@@ -145,7 +145,7 @@ homebridge-warmup4ie-v2/
    - Live but not cached → `new api.platformAccessory(name, uuid)`; attach services; `api.registerPlatformAccessories(plugin, alias, [acc])`.
    - Cached but not live → `api.unregisterPlatformAccessories(plugin, alias, [acc])` + drop from Map.
 6. Polling: single `setInterval` at `refresh` seconds. Each tick: `await thermostats.getStatus()` (GraphQL fetch) → `rooms.forEach(updateAccessoryState)` looks up the accessory by UUID and pushes characteristics + refreshes `accessory.context.room`.
-7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setTargetTemperature`). Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags.
+7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setTargetTemperature`). Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules one read-back `REFRESH_AFTER_WRITE_MS` (2 s) later, through the same `readAndPush()` as the poll; a reading requested before a room's latest write settled is ignored for that room.
 8. Token expiry (HTTP 401, REST code 100/102/103, GraphQL "token"/"auth"/"unauthorized"/"forbidden" message) triggers one re-auth + retry per request via `_authenticatedGraphQL`.
 9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears the poll interval and any pending debouncer timers (avoids zombie callbacks firing after Homebridge has stopped).
 
@@ -243,8 +243,9 @@ them is a wire-protocol change requiring a live test, for no measurable gain.
 Evidence, sources and open questions: `docs/research/permanent-hold.md`.
 
 **Problem:** every HomeKit temperature change is a timed `deviceOverride`, so
-after `duration` minutes the room falls back to its schedule, showing Auto and
-often 5 °C (probably the Warmup *setback* temperature; unconfirmed).
+after `duration` minutes the room falls back to its schedule, showing Auto. The
+5 °C seen on tiles is the plugin's: an Off room reports a target of 0, which
+`effectiveTargetTemp` raises to the device minimum (read on hardware 2026-12-22).
 
 **Decision:** a new `holdMode` option, `permanent` (**the default**) or `timed`
 (3.x behaviour). It changes behaviour for existing users, hence a major.

@@ -11,12 +11,11 @@ Auto and 5 °C.
 - **Auto is by design.** Every change is sent as `deviceOverride` for `duration`
   minutes (default 60). When it ends, Warmup resumes the schedule, which the
   plugin shows as Auto.
-- **5 °C is reported by Warmup, not chosen by the plugin.** The one exception is
-  `effectiveTargetTemp`, which raises a target below the device minimum
-  (usually 5 °C) up to it.
-- **Likely cause, unconfirmed:** the *setback* temperature, which Warmup programs
-  use outside heating periods. The documented 4iE default is 16 °C, so 5 °C would
-  be a user or model setting. `parameters.setbackTemp` should settle it.
+- **Corrected 2026-12-22 after a read-only hardware run.** This section first said
+  Warmup reports the 5 °C, probably as the setback temperature. It does not: an
+  Off room reports a target of 0, and the plugin's `effectiveTargetTemp` raises
+  that to the device minimum (5 °C). Setback read 16 °C on five rooms and 19 °C
+  on one. The run did not catch a room that showed Auto and 5 °C together.
 
 ## Faults in the current write path
 
