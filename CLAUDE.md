@@ -234,6 +234,33 @@ in energy features.
 `floor2Temp`, `deviceSN`, `wifiFw`. Deliberately left in the query: removing
 them is a wire-protocol change requiring a live test, for no measurable gain.
 
+## Planned: 4.0 permanent hold (agreed 2026-12-22, not built yet)
+
+**Problem:** every HomeKit temperature change is a timed `deviceOverride`, so
+after `duration` minutes the room falls back to its schedule, showing Auto and
+often 5 °C (probably the Warmup *setback* temperature; unconfirmed).
+
+**Decision:** a new `holdMode` option, `permanent` (**the default**) or `timed`
+(3.x behaviour). It changes behaviour for existing users, hence a major.
+
+- Temperature change → `deviceFixed(lid, rid, temperature)`, until Auto or Off.
+- Heat → hold the last user-chosen temperature, never the schedule's setback.
+- Auto → `deviceProgram`. Off → `deviceOff`, and Off beats a temperature sent with it.
+- Coalesce mode + temperature into one write, then refresh the tile.
+- Later: "until next heating period", once the schedule format is confirmed.
+
+**3.x faults this must fix** (reproduced offline against the real handlers):
+Heat only resumes the schedule; a scene sending Off + a temperature sends
+`deviceOff` *then* `deviceOverride`, which can turn heating back on; changing
+the temperature of a `fixed` room downgrades it to a timed override.
+
+**Gate:** run `tools/probe-hold.js` on real hardware first. Open questions:
+does `deviceFixed` stick; what are `setbackTemp` and the schedule JSON; do
+`brightness` / `brightnessStandby` writes reach the panel; and does the gateway
+really accept our child-lock mutation, which omits the sub-selection the
+published schema requires (`deviceAdvanced` returns `Room`)? The schema has no
+contrast field.
+
 ## HomeKit mapping
 
 Every temperature below is normalized to tenths of °C by `tenths()` in
@@ -443,6 +470,8 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/fixtures/*.json` | Sanitized API response samples (REST login + GraphQL owned/unpaired/error/mutation). **Keep `graphql.owned.json` in step with `GQL_OWNED_AND_ROOMS`** — it silently went three releases stale before v3.12.0, leaving the newer fields with no integration coverage. |
 | `test/helpers.js` | Shared test utilities (fetch stubbing, response builder, fixture loader) |
 | `tools/probe-fields.js` | Maintainer-only. Probes candidate GraphQL fields against a real account, one field group per query so a gateway rejection isolates itself. Produced the 2026-08-28 field survey. Excluded from the npm tarball. |
+| `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness and the lock query on one room, then restores it. Excluded from the npm tarball. |
+| `test/unit/probe-hold.test.js` | Proves the probe puts the room back from every starting mode, after an interrupt and after failed writes, and reports it when it can't |
 | `test/hbConfig/config.json` | Sandbox Homebridge config for `npm run watch` (gitignored; the copy at HEAD has placeholder credentials) |
 | `test/hbConfig/auth.json` | Sandbox Homebridge-UI account for `npm run watch` — **gitignored since v3.12.1**; Homebridge UI regenerates it on first run |
 | `.github/workflows/ci.yml` | Lint + test + smoke on Node 22/24/26, every push + PR |
