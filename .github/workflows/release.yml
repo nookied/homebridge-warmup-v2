@@ -107,8 +107,17 @@ jobs:
       # publisher config on npmjs.com still matches this repo AND this
       # workflow *filename* — npm matches on the filename alone, so renaming
       # this file silently breaks publishing.
+      #
+      # A version with a hyphen (e.g. 4.0.0-beta.0) goes to the `beta` channel.
+      # Any other version is published with no `--tag`, and npm makes it
+      # `latest`. The expression picks one of two fixed strings, so the tag
+      # name itself never reaches the shell.
+      #
+      # Never add `--tag latest`. Only while no tag is named does npm refuse a
+      # prerelease, or a version older than the newest stable one already
+      # published. Naming `latest` switches off both checks.
       - name: Publish to npm
-        run: npm publish --access public
+        run: npm publish --access public ${{ contains(github.ref_name, '-') && '--tag beta' || '' }}
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -118,6 +127,8 @@ jobs:
           generate_release_notes: true
           body_path: CHANGELOG.md
           draft: false
-          prerelease: false
+          # Same test as the publish step. GitHub never shows a prerelease as
+          # "Latest".
+          prerelease: ${{ contains(github.ref_name, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

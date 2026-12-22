@@ -387,10 +387,26 @@ Or via Homebridge UI: Plugins tab → search for `homebridge-warmup4ie-v2` → I
 6. `git push --follow-tags` — pushes the commit + tag.
 7. CI's `release.yml` (triggered by the tag) lints, tests, smokes, then `npm publish` authenticated by **GitHub OIDC trusted publishing** (no token), then creates a GitHub Release. Provenance is generated automatically — do not re-add `--provenance`.
 
+#### Beta releases
+
+A version with a hyphen goes to npm's `beta` channel and is marked as a prerelease on GitHub; the workflow never makes it `latest`. For a beta and the release that follows it, step 5 takes these commands:
+
+| Step | Command | Version |
+|---|---|---|
+| First beta of 4.0 | `npm version premajor --preid beta` | `4.0.0-beta.0` |
+| Each later one | `npm version prerelease --preid beta` | `4.0.0-beta.1`, then `.2` and so on |
+| The final release | `npm version major` | `4.0.0` |
+
+- `npm version prerelease --preid beta` run on 3.13.2 gives `3.13.3-beta.0`, not a 4.0 beta, so the first one has to be `premajor`.
+- The tag has to be on a commit that contains the workflow's beta handling.
+- A published version cannot be replaced. A bad beta is followed by the next beta.
+- After each beta, `npm view homebridge-warmup4ie-v2 dist-tags` must show `latest` unchanged. Testers install `homebridge-warmup4ie-v2@beta`.
+- Every tag push needs the owner's go-ahead for that tag.
+
 ### CI / secrets
 
 - `.github/workflows/ci.yml` — lint + test + smoke on Node 22 / 24 / 26, every push and PR.
-- `.github/workflows/release.yml` — tag-driven (`v*`) publish + Release. Verifies tag matches `package.json` version before publishing.
+- `.github/workflows/release.yml` — tag-driven (`v*`) publish + Release. Verifies tag matches `package.json` version before publishing. A version with a hyphen is published with `--tag beta` and marked as a prerelease on GitHub; any other version is published with no `--tag`. Never add `--tag latest`: naming it switches off npm's refusal to publish a prerelease or an older version there.
 - **No npm secret is required.** Publishing uses npm **trusted publishing** (GitHub OIDC), configured on npmjs.com under the package's *Trusted Publisher* settings: org `nookied`, repo `homebridge-warmup-v2`, workflow filename `release.yml`, environment blank. The workflow's `id-token: write` permission is the only credential in the path.
   - This replaced a long-lived Granular Access Token in v3.12.0. That token expired silently after 90 days and broke the release with a **`404 Not Found - PUT`** — npm reports a dead or unauthorized token as a missing package, so a 404 on publish means *auth*, not a missing package. Trusted publishing has no expiry, so this cannot recur.
   - **Two traps that both produce that same misleading 404:**
