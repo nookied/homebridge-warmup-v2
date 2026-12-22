@@ -12,6 +12,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's brief of row C](#leads-brief-of-row-c): the permanent hold
 - [Lead's read of row C](#leads-read-of-row-c) and [the sorting](#leads-sorting-of-the-read-of-row-c)
 - [Lead's sorting of queue rows 26 and 27](#leads-sorting-of-queue-rows-26-and-27), [four questions for the owner](#questions-for-the-owner) and [the brief of the pass](#leads-brief-of-queue-rows-21-22-26-and-27) (row D)
+- [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, and [the correction's brief](#leads-brief-of-the-passs-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
@@ -1011,7 +1012,7 @@ From the review of 2026-12-22, with the [CTO's proposed rules](roadmap.md). "Run
 | Warmup shows an Off late, a read-back undoes the plugin's record, and a temperature turns the room on. Run with a 3 s delay; 1.4 s is the most seen | In the pass |
 | A room with no reported mode counts as on schedule. Run | In the pass |
 | Heat with the minimum temperature holds the minimum for good in a room that is not Off, and remembers it. Run | In the pass, [question 2](#questions-for-the-owner) |
-| Off, schedule, override and child lock are sent without a room id if there is none, which reaches the whole house | In the pass |
+| Off, schedule and override are sent without a room id if there is none, which reaches the whole house. Child lock has no check either, but Warmup would refuse it | In the pass |
 | After a hold that failed but took effect, Heat uses the temperature before it. Run | In the pass |
 | The two switches: no order, no record, a reading puts them back. Run | In the pass, [questions 3 and 4](#questions-for-the-owner) |
 | A failed or empty start: taps are answered with success and nothing is sent, until Homebridge restarts. The same during login. Run | In the pass (row 26) |
@@ -1100,7 +1101,7 @@ A trial of all of it, in a scratch copy, changed or added about 190 lines of `sr
    | Anything else | A reading requested now. After a write, not before 1.5 s have passed since it settled |
 
    Reuse the two existing constants for 15 s and 1.5 s.
-3. **Which decisions depend on it:** a temperature alone in `permanent` mode; Heat without a usable temperature, in both modes; Frost Protection off. Nothing else reads first. Heat with a temperature, Off, Auto and Vacation are sent without looking.
+3. **Which decisions depend on it:** a temperature alone in `permanent` mode; Heat without a usable temperature; every Heat in `timed` mode; Frost Protection off. Nothing else reads first. Heat with a temperature, Off, Auto and Vacation are sent without looking.
 4. **Rooms deciding at the same moment share one reading,** at most 2 s old and never older than point 2 allows. A scene over six rooms costs one.
 5. That reading is used for the decision even though a change to the room is pending, and it updates the kept temperature under the usual 15 s rule. It does not move the tile; the read-back does.
 6. **If the reading fails, or no longer has the room,** nothing is sent, the caller gets an error, and it is logged.
@@ -1222,6 +1223,55 @@ Four commits, each with the gate green and its own texts:
 ## Read by
 
 A fresh Claude session that did not build it, not Fable. Then the lead's security read, or that session's if Opus builds.
+
+---
+
+# Lead's read of the pass
+
+Security read of `4119a80..c6409fd` (`1b6f2d0`, `90d8af9`, `0f809a8`, `c6409fd`), built by Sonnet: **accepted.** Nothing in it has to be undone. A small [correction](#leads-brief-of-the-passs-correction) follows, before 4.0.
+
+**What I ran,** offline, on a scratch copy of `c6409fd`:
+
+- The gate: 700 passed, 4 skipped. The package holds the same kinds of files as before; no test or note is in it.
+- The random test with 5000 seeds instead of 1000: none flagged.
+- 17 sequences of my own, in both modes: switches with rooms, slow and lost answers, two switches with one refused, stopping. One showed a fault in my brief (ruling 4).
+- 31 checks in the code switched off one at a time. A test noticed 30. The one it missed is in the correction.
+
+**Read for the hard-to-undo items (3 and 4):**
+
+| Question | Found |
+|---|---|
+| Can a per-room call reach the whole house? | No. All five refuse without a positive whole number, before anything is sent |
+| Can a change be sent twice, or a queue stay blocked? | Not found. Each change has one place in its queue, and a failure lets the next one go |
+| Can a refused password be tried over and over at the start? | No. Error 101 ends the attempts. Any other refusal waits up to 15 minutes between tries |
+| Is anything reported as done that was not sent? | Only what the brief allows: a room's Off next to a switch going on, Frost Protection off with no room in frost, a temperature kept for an Off room, and an answer of `false`, which is logged |
+| What does going back need? | Nothing new. The saved data is the kept temperature, as in row C |
+
+**The builder's seven points**
+
+| Point | Ruling |
+|---|---|
+| 1. A unit test still expects `decide()` to hold a minimum sent with Heat | The plugin behaves as briefed, and stopping at a test outside the table was right. But the rule now sits in two files. It moves into `decide()`, and that test changes: correction |
+| 2. `timed`: Heat with a temperature looks first | Right as built. My point 3 was wrong for `timed`: Heat sends no temperature there, so it always depends on the room. If the reading fails, the temperature is still sent |
+| 3. `not_set` counts as on schedule | Right as built. It is a mode Warmup reports, its tile does not show Off, and no room has been seen in it |
+| 4. Frost Protection off: a room no longer listed is ignored; no rooms is an error; a room without a mode, or stopping, sends it | Right, except the room without a mode. One such room would make every Frost Protection off end every hold in the house, which is the fault this was to fix. Run. My brief did not cover it: correction |
+| 5. A temperature still in its 300 ms wait goes after the switch | Right as built. In `permanent` mode it is then kept, and the room stays in frost. In `timed` mode it is sent and takes the room out of frost, as in 3.x. The README has to say so: correction |
+| 6. Child lock without a room id would be refused, not reach the house | Correct, and my sorting was wrong. Changed there. The check is still worth having |
+| 7. An account with no rooms is tried every 15 minutes at most, not at every poll | Right as built, and what point 21 asked for. The first room of a new account can take 15 minutes to appear, or a restart |
+
+**Owed:** the table of row C and one scene over HTTP against HAP-NodeJS. The brief asks for it, and I have not seen it. The hardware list of the brief stays for row G.
+
+# Lead's brief of the pass's correction
+
+Hard to undo (item 3, for point 1). `src/index.js`, `src/lib/hold.js`, their tests, README, CLAUDE.md, CHANGELOG.
+
+1. **Frost Protection off is sent when a room is known to be in frost, or when no room reports any mode.** A room without a mode next to rooms that report one is not a reason to send it. Stopping stays as built. The switch's tile already goes by the same rule: it shows on only when a room reports frost.
+2. **The minimum sent with Heat is dropped in `decide()`,** not in `sendHeat`. What is sent, and when the room is read, stays the same.
+3. **README and CHANGELOG:** in `timed` mode a temperature also takes a room out of Frost Protection or Vacation. Wherever they describe Frost Protection off, they match point 1.
+
+**Tests.** Only two existing ones change: "with a room that reports no mode, it is sent" becomes two (one such room among others: not sent; every room: sent), and the case in `hold.test.js` that holds 50 when it is sent with Heat. One is new: Frost Protection on is **refused**, the room is still on its schedule, and a temperature alone is then held. Show that it fails when a failed switch is recorded as accepted; today's test uses a switch that took effect, so it passes either way.
+
+**Read by** the session that reads the pass, then the lead: the diff only.
 
 ---
 
