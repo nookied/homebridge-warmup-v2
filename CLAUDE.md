@@ -159,7 +159,7 @@ homebridge-warmup4ie-v2/
 │   └── release.yml                           Tag-driven (v*) npm publish + GitHub Release
 │
 ├── eslint.config.mjs                         ESLint v9 flat config (commonjs, jest, node globals)
-├── package.json                              v3.0.0; scripts: lint / test / smoke / watch
+├── package.json                              scripts: lint / test / smoke / watch
 ├── config.schema.json                        Homebridge UI form-based config editor
 ├── LICENSE                                   Apache-2.0
 ├── README.md                                 User docs (install, config, supported models, migration)
@@ -461,7 +461,7 @@ sudo npm install -g homebridge-warmup4ie-v2
 sudo systemctl restart homebridge
 
 # or straight from git (pin to a specific SHA)
-sudo npm install -g github:nookied/homebridge-warmup4ie-v2#<sha>
+sudo npm install -g github:nookied/homebridge-warmup-v2#<sha>
 ```
 
 Or via Homebridge UI: Plugins tab → search for `homebridge-warmup4ie-v2` → Install.
@@ -524,7 +524,6 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 
 ### By design (won't fix)
 - **First location only.** `_fetchRooms` takes `user.owned[0]`. If you have multiple Warmup locations on one account (e.g. primary residence + holiday home), only the first one is exposed. To expose a second location, run a second Homebridge child bridge with another account. A `location: "name"` config option to filter by name is feasible and would mirror the Python reference, but isn't planned.
-- **`accept-language: de-de`** in REQUEST_HEADERS is a quirk of the original reverse-engineering. The real Warmup app sends `en-gb` (per `jondarrer/warmup-api/http-requests.http`). Both work — leave for now.
 
 ## Working rules (for this repo)
 
@@ -546,7 +545,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | Want to… | Look at |
 |----------|---------|
 | Add a new config option | `src/index.js` `warmup4iePlatform()` constructor + `config.schema.json` + README + this file |
-| Tweak HomeKit characteristic mapping | `src/index.js` `Warmup4ieAccessory.getServices()` + `updateStatus()` |
+| Tweak HomeKit characteristic mapping | `src/index.js` `attachAccessoryServices()` + `pushRoomState()` |
 | Change the GraphQL transport / wire format | `src/lib/warmup4ie.js` (queries are constants near the top) |
 | Run locally with debug | `DEBUG=warmup4ie* npm run watch` |
 | See what's been released | `CHANGELOG.md` |

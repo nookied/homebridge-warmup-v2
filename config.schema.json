@@ -38,7 +38,7 @@
         "type": "string",
         "default": "permanent",
         "oneOf": [
-          { "title": "Permanent: stays until Auto, Off or another temperature", "enum": ["permanent"] },
+          { "title": "Permanent: stays until Auto, Off, another temperature or Frost Protection off", "enum": ["permanent"] },
           { "title": "Timed: lasts for the override duration, then the schedule resumes", "enum": ["timed"] }
         ],
         "description": "What a temperature set in HomeKit does. With 'Permanent', Heat also holds a temperature; use Auto to resume the schedule."
@@ -85,7 +85,7 @@
         "title": "Screen brightness as a light",
         "type": "boolean",
         "default": false,
-        "description": "Adds a dimmable light per thermostat, '<room> Screen', for how bright its screen is while nobody is using it. 'Turn off all the lights' then dims the screens too. Some models may accept the command and ignore it; only one device has been tried. Turning this off removes the lights on next launch."
+        "description": "Adds a dimmable light, '<room> Screen', for each thermostat that reports a level, for how bright its screen is while nobody is using it. 'Turn off all the lights' then dims the screens too. Some models may accept the command and ignore it; the command has been tried on one device only. Turning this off removes the lights on next launch."
       }
     }
   }

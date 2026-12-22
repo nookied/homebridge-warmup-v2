@@ -25,7 +25,7 @@ Budget: ~15 minutes per release, not counting [section 5c](#5c-new-in-40-what-on
 sudo npm install -g homebridge-warmup4ie-v2@<version>
 
 # Or pin to a specific commit:
-sudo npm install -g github:nookied/homebridge-warmup4ie-v2#<sha>
+sudo npm install -g github:nookied/homebridge-warmup-v2#<sha>
 
 sudo systemctl restart homebridge   # or: hb-service restart
 sudo journalctl -u homebridge -f --since '1 minute ago'
@@ -46,7 +46,7 @@ Open the iOS Home app:
 - [ ] **Readings are live, not frozen.** Note a couple of current temperatures, wait two polling intervals, and check they have moved (or at least that the room genuinely has not changed). Since v3.12.0 a missing reading is *skipped* rather than published, so a mis-normalized field shows as a stale-but-plausible number with nothing in the log — a frozen tile is the only symptom
 - [ ] Each tile shows the correct target temperature
 - [ ] Tap a tile to open it: target/current temperatures, mode buttons all visible
-- [ ] The paired `<name> Air` temperature sensor shows the air-temp probe value
+- [ ] The paired `<name> Air` (or `<name> Floor`) temperature sensor shows the reading the Thermostat tile is not showing
 - [ ] Accessory info (long-press tile → ⓘ): Manufacturer = "Warmup", Model = "Wi-Fi Thermostat", Serial = `warmup4ie-<roomId>`
 - [ ] Firmware in that same panel shows the **device** firmware from `appFw` (a value like `29.175`), *not* the plugin version. Since v3.5 the plugin version is only the fallback, used when `appFw` is absent or does not parse as `N.N.N`. Seeing the plugin version on every room means `appFw` is not coming through
 

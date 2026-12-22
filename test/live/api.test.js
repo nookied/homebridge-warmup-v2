@@ -9,8 +9,8 @@
 //
 // Optional destructive cycle (toggles a real thermostat off → back to schedule):
 //   ... add WARMUP_LIVE_DESTRUCTIVE=1 ...
-// This will turn off the entire location for a few seconds. Don't run while
-// the heating is needed.
+// This turns off the first room for a few seconds. Don't run while
+// its heating is needed.
 
 const { Warmup4IE } = require('../../src/lib/warmup4ie');
 
@@ -126,7 +126,7 @@ liveDescribe('Warmup4IE — live API', () => {
     });
   }, 30000);
 
-  // Destructive cycle: turns off the whole location, waits, restores schedule.
+  // Destructive cycle: turns off the first room, waits, restores its schedule.
   // Gated separately because it briefly stops the heating.
   if (process.env.WARMUP_LIVE_DESTRUCTIVE === '1') {
     test('setRoomOff → setRoomAuto round-trip on first room', async () => {

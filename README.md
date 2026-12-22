@@ -321,6 +321,9 @@ We currently set `Model = "Wi-Fi Thermostat"` because Warmup's cloud payload is 
 ### `floor2Temp` is always 0 / null on my 6iE / Element / Terra
 That's expected — only the 4iE has dual floor probes. Single-probe models return null/zero for the unused channel.
 
+### The thermostat screen asks for a code after locking it from HomeKit
+This was seen on one thermostat. The plugin sets no code and does not know it. Unlock from the Home app.
+
 ### Child lock tile in HomeKit doesn't actually lock my thermostat
 Versions up to 3.13.2 send a lock command that Warmup refuses, so locking and unlocking from HomeKit end in an error. Update to 4.0 or later.
 
