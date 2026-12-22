@@ -300,7 +300,7 @@ version.
 
 | HomeKit value | Action |
 |---|---|
-| `0` (Off) | `setRoomOff(roomId)` — GraphQL `deviceOff(lid, rid)`. Per-room since v3.0; was location-wide in v2. |
+| `0` (Off) | `setRoomOff(roomId)` — GraphQL `deviceOff(lid, rid)`. Per-room since v3.0; was location-wide in v2. Off wins over a temperature sent with it: one still waiting is dropped, and so is one arriving within 300 ms, unless Heat or Auto ends that window. |
 | `1` (Heat) | If already in `fixed`/`override`, no-op (preserves user override). Otherwise `setRoomAuto` (resume schedule). |
 | `3` (Auto) | `setRoomAuto` (resume schedule). |
 

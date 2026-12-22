@@ -1627,5 +1627,158 @@ describe('warmup4ie dynamic platform', () => {
       expect(mode.updateValue).not.toHaveBeenCalled();
       expect(accessory.context.room).toBe(shown);
     });
+
+    // A temperature sent after `deviceOff` turns the room back on, so Off wins
+    // over one sent with it, whichever of the two HomeKit delivers first.
+    describe('Off wins over a temperature', () => {
+      const OFF = 0;
+      const HEAT = 1;
+      const AUTO = 3;
+      const ORDERS = ['mode first', 'temperature first'];
+
+      // The two writes of one request. HAP-NodeJS starts every handler of a
+      // request before any of them goes on.
+      function sendBoth(platform, order, mode = OFF, temperature = 21) {
+        const modeWrite = () => modeOf(platform, FIRST)._invokeSet(mode);
+        const temperatureWrite = () => setpointOf(platform, FIRST)._invokeSet(temperature);
+        return order === 'mode first'
+          ? [modeWrite(), temperatureWrite()]
+          : [temperatureWrite(), modeWrite()];
+      }
+
+      test.each(ORDERS)('Off with a temperature in one request (%s) sends Off alone', async (order) => {
+        const platform = await launched();
+
+        const written = Promise.all(sendBoth(platform, order));
+        await flush();
+        expect(clients[0].setRoomOff).toHaveBeenCalledTimes(1);   // not held back
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+
+        await expect(written).resolves.toEqual([undefined, undefined]);
+        expect(clients[0].setRoomOff).toHaveBeenCalledTimes(1);
+        expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+        expect(platform.log.debug).toHaveBeenCalledWith(
+          expect.stringContaining('Dropped TargetTemperature'), expect.any(String), 21
+        );
+      });
+
+      test.each(ORDERS)('a rejected Off (%s) rejects both callers and sends no temperature', async (order) => {
+        const platform = await launched();
+        clients[0].setRoomOff = jest.fn(async () => { throw new Error('Warmup network error: timeout'); });
+
+        const outcomes = Promise.allSettled(sendBoth(platform, order));
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+
+        const rejected = { status: 'rejected', reason: { status: -70408 } };
+        expect(await outcomes).toMatchObject([rejected, rejected]);
+        expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+      });
+
+      test.each(ORDERS)('after Off with a temperature (%s) the room is read back', async (order) => {
+        const platform = await launched();
+        const mode = modeOf(platform, FIRST);
+        reports(FIRST, { runMode: 'off' });
+        mode.updateValue.mockClear();
+
+        const written = Promise.all(sendBoth(platform, order));
+        await advance(SLIDER_DEBOUNCE_MS + REFRESH_AFTER_WRITE_MS);
+        await written;
+
+        expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+        expect(mode.updateValue).toHaveBeenLastCalledWith(0);
+        expect(accessoryFor(platform, FIRST).context.room.runMode).toBe('off');
+      });
+
+      test('a temperature that arrives just after Off is dropped and leaves nothing waiting', async () => {
+        const platform = await launched();
+        await modeOf(platform, FIRST)._invokeSet(OFF);
+        await advance(SLIDER_DEBOUNCE_MS - 1);
+
+        const late = setpointOf(platform, FIRST)._invokeSet(21);
+        const { UUID } = accessoryFor(platform, FIRST);
+        // An entry here would count as a write still to come, and the room's
+        // readings would be ignored while it stayed.
+        const leftWaiting = Boolean(platform._debouncers.get(UUID)?.has('targetTemp'));
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+
+        await expect(late).resolves.toBeUndefined();
+        expect(leftWaiting).toBe(false);
+        expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+      });
+
+      test('every caller of a dropped temperature waits for the result of Off', async () => {
+        const platform = await launched();
+        let release;
+        clients[0].setRoomOff = jest.fn(() => new Promise((resolve) => { release = resolve; }));
+        const setpoint = setpointOf(platform, FIRST);
+        let answered = 0;
+        const send = (value) => setpoint._invokeSet(value).then(() => { answered++; });
+
+        const callers = [send(20), send(21)];          // waiting when Off arrives
+        const off = modeOf(platform, FIRST)._invokeSet(OFF);
+        callers.push(send(22));                        // arrives after it
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+        expect(answered).toBe(0);
+
+        release();
+        await Promise.all([off, ...callers]);
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+        expect(answered).toBe(3);
+        expect(clients[0].setTargetTemperature).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        { name: 'Heat', mode: HEAT, order: 'mode first' },
+        { name: 'Heat', mode: HEAT, order: 'temperature first' },
+        { name: 'Auto', mode: AUTO, order: 'mode first' },
+        { name: 'Auto', mode: AUTO, order: 'temperature first' }
+      ])('Off, then $name with 22° at once ($order): the 22° is sent', async ({ mode, order }) => {
+        const platform = await launched();
+        await modeOf(platform, FIRST)._invokeSet(OFF);
+        await advance(100);
+
+        const written = Promise.all(sendBoth(platform, order, mode, 22));
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+        await written;
+
+        expect(clients[0].setRoomAuto).toHaveBeenCalledTimes(1);
+        expect(clients[0].setTargetTemperature).toHaveBeenCalledTimes(1);
+        expect(clients[0].setTargetTemperature).toHaveBeenCalledWith(FIRST, 22);
+      });
+
+      test('a Heat that has nothing of its own to send still lets the temperature through', async () => {
+        const platform = await launched();
+        const accessory = accessoryFor(platform, FIRST);
+        accessory.context.room = room(FIRST, 'Held', { runMode: 'override' });
+        await modeOf(platform, FIRST)._invokeSet(OFF);
+
+        const written = Promise.all(sendBoth(platform, 'temperature first', HEAT, 22));
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+        await written;
+
+        expect(clients[0].setTargetTemperature).toHaveBeenCalledWith(FIRST, 22);
+      });
+
+      test.each(ORDERS)('Off in one room drops nothing in another (%s)', async (order) => {
+        const platform = await launched();
+        addSecondRoom(platform);
+        const off = () => modeOf(platform, FIRST)._invokeSet(OFF);
+        const temperature = () => setpointOf(platform, SECOND)._invokeSet(21);
+
+        const written = Promise.all(order === 'mode first' ? [off(), temperature()] : [temperature(), off()]);
+        await advance(SLIDER_DEBOUNCE_MS * 2);
+        await written;
+
+        expect(clients[0].setRoomOff).toHaveBeenCalledWith(FIRST);
+        expect(clients[0].setTargetTemperature).toHaveBeenCalledWith(SECOND, 21);
+      });
+
+      test('shutdown leaves no timer from Off behind', async () => {
+        const platform = await launched();
+        await modeOf(platform, FIRST)._invokeSet(OFF);
+        platform.shutdown();
+        expect(jest.getTimerCount()).toBe(0);
+      });
+    });
   });
 });

@@ -202,6 +202,9 @@ function warmup4iePlatform(log, config = {}, api) {
   this._roomWrites = new Map();
   // Orders read requests against settled writes. A counter, not a clock.
   this._sequence = 0;
+  // Map<UUID, {off, cancelled, timer}> — rooms switched Off within the last
+  // SLIDER_DEBOUNCE_MS. See openOffWindow.
+  this._offWindows = new Map();
   this._pollTimer = null;
   // True while a read is running, whether the interval or a write asked for it.
   // Guards against stacking a second one on top of a slow one.
@@ -416,6 +419,8 @@ warmup4iePlatform.prototype = {
       }
     }
     this._debouncers.clear();
+    for (const offWindow of this._offWindows.values()) clearTimeout(offWindow.timer);
+    this._offWindows.clear();
     this._writeChains.clear();
     this._pollInFlight = false;
   }
@@ -706,16 +711,21 @@ async function handleTargetHeatingCoolingSet(platform, accessory, value) {
   if (!platform.thermostats) throw notReadyError();
   try {
     switch (value) {
-      case 0: // Off — per-room since v3 (was location-wide in v2 due to API limit)
-        await enqueueAccessoryWrite(platform, accessory, () =>
+      case 0: { // Off — per-room since v3 (was location-wide in v2 due to API limit)
+        const off = enqueueAccessoryWrite(platform, accessory, () =>
           platform.thermostats.setRoomOff(accessory.context.roomId));
+        openOffWindow(platform, accessory, off);
+        await off;
         break;
+      }
       case 1: // Heat — keep override/fixed if already set, otherwise resume schedule
+        cancelOffWindow(platform, accessory);
         if (room.runMode === 'fixed' || room.runMode === 'override') return;
         await enqueueAccessoryWrite(platform, accessory, () =>
           platform.thermostats.setRoomAuto(accessory.context.roomId));
         break;
       case 3: // Auto
+        cancelOffWindow(platform, accessory);
         await enqueueAccessoryWrite(platform, accessory, () =>
           platform.thermostats.setRoomAuto(accessory.context.roomId));
         break;
@@ -730,7 +740,14 @@ function handleTargetTemperatureSet(platform, accessory, value) {
   platform.log.debug('Set TargetTemperature for %s → %s°', accessory.displayName, value);
   if (!platform.thermostats) return Promise.reject(notReadyError());
 
-  // Trailing-edge debounce per accessory + characteristic.
+  const offWindow = platform._offWindows.get(accessory.UUID);
+  return offWindow
+    ? setTemperatureAfterOff(platform, accessory, value, offWindow)
+    : debounceTargetTemperature(platform, accessory, value);
+}
+
+// Trailing-edge debounce per accessory + characteristic.
+function debounceTargetTemperature(platform, accessory, value) {
   const debouncers = getDebouncers(platform, accessory);
   const existing = debouncers.get('targetTemp');
   if (existing) {
@@ -761,6 +778,57 @@ async function flushTargetTemperatureSet(platform, accessory, debouncers, pendin
     platform.log.error('Set TargetTemperature for %s failed: %s', accessory.displayName, err.message);
     pending.reject(asHapStatusError(err));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Off wins over a temperature sent with it. HomeKit delivers the two as
+// separate writes, in either order, and a temperature that reaches Warmup after
+// `deviceOff` turns the room back on. Off is sent at once; the temperature is
+// the one dropped.
+// ---------------------------------------------------------------------------
+
+// Drops the temperature still waiting for this room, and opens the window in
+// which a later one is dropped too. `off` is the Off write.
+function openOffWindow(platform, accessory, off) {
+  const key = accessory.UUID;
+  const previous = platform._offWindows.get(key);
+  if (previous) clearTimeout(previous.timer);
+  platform._offWindows.set(key, {
+    off,
+    cancelled: false,
+    timer: setTimeout(() => platform._offWindows.delete(key), SLIDER_DEBOUNCE_MS)
+  });
+
+  const debouncers = platform._debouncers.get(key);
+  const pending = debouncers && debouncers.get('targetTemp');
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  debouncers.delete('targetTemp');
+  dropTemperature(platform, accessory, pending.value, off).then(pending.resolve, pending.reject);
+}
+
+// Heat or Auto ends the window: a temperature sent with either one is wanted.
+function cancelOffWindow(platform, accessory) {
+  const offWindow = platform._offWindows.get(accessory.UUID);
+  if (!offWindow) return;
+  offWindow.cancelled = true;
+  clearTimeout(offWindow.timer);
+  platform._offWindows.delete(accessory.UUID);
+}
+
+async function setTemperatureAfterOff(platform, accessory, value, offWindow) {
+  // HAP-NodeJS starts every handler of one request before any of them goes on,
+  // so a Heat or Auto sent with this temperature has ended the window by now,
+  // even when it is listed second.
+  await null;
+  if (offWindow.cancelled) return debounceTargetTemperature(platform, accessory, value);
+  return dropTemperature(platform, accessory, value, offWindow.off);
+}
+
+// A dropped temperature is never sent. Its callers get the result of Off.
+function dropTemperature(platform, accessory, value, off) {
+  platform.log.debug('Dropped TargetTemperature for %s → %s°: Off wins', accessory.displayName, value);
+  return off.then(() => {}, (err) => { throw asHapStatusError(err); });
 }
 
 async function handleChildLockSet(platform, accessory, value) {

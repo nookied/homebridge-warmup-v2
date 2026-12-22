@@ -161,7 +161,7 @@ This is optional but recommended for any account with multiple thermostats.
 ## Behaviour
 
 ### Temperature changes
-Any temperature change in HomeKit creates a Warmup **override** lasting `duration` minutes. After that, the room returns to whatever schedule was active before.
+A temperature change in HomeKit creates a Warmup **override** lasting `duration` minutes. After that, the room returns to whatever schedule was active before. The exception is a temperature sent together with **Off**, which is dropped (see [Modes](#modes)).
 
 Slider drags in the Home app are debounced to 300 ms — the plugin sends one API call after you stop, not one per finger movement. As of v3.9 every HomeKit caller waiting on a slider drag resolves cleanly; earlier 3.x versions could leave a HomeKit caller hanging on the spinner if you nudged the slider mid-debounce.
 
@@ -170,7 +170,7 @@ HomeKit thermostats expose four modes; this plugin only uses three:
 
 | HomeKit | Action on Warmup |
 |---|---|
-| **Off** | `deviceOff(lid, rid)` GraphQL mutation — turns off **only that room**, matching the Warmup mobile app's per-room Off button. |
+| **Off** | `deviceOff(lid, rid)` GraphQL mutation — turns off **only that room**, matching the Warmup mobile app's per-room Off button. Off wins over a temperature sent with it, as a scene can do: a temperature still waiting to be sent when Off arrives is dropped. So is one that arrives within 300 ms after Off, unless Heat or Auto has been chosen again. |
 | **Heat** | Resumes the room's program. If the room is already in `fixed` or `override` state, no-op (preserves the override). |
 | **Auto** | Resumes the room's program (same as Heat). |
 | **Cool** | Not used — Warmup is a heating-only system. |

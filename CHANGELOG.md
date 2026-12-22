@@ -18,6 +18,12 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   extra request to Warmup after a change and records one extra Eve history
   point. On models that ignore child lock, the lock tile now corrects itself
   within seconds instead of at the next poll.
+- **Off now wins over a temperature sent with it.** A scene that sends a room
+  Off together with a temperature now turns the room off. Before, it turned the
+  room off and then heated it at that temperature for `duration` minutes, so an
+  automation that relied on that no longer heats the room. A temperature that
+  arrives within 300 ms after Off is dropped too. Heat or Auto with a
+  temperature is unchanged.
 
 ---
 
