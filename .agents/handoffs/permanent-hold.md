@@ -13,9 +13,9 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's read of row C](#leads-read-of-row-c) and [the sorting](#leads-sorting-of-the-read-of-row-c)
 - [Lead's sorting of queue rows 26 and 27](#leads-sorting-of-queue-rows-26-and-27), [four questions for the owner](#questions-for-the-owner) and [the brief of the pass](#leads-brief-of-queue-rows-21-22-26-and-27) (row D)
 - [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, [the sorting](#leads-sorting-of-the-read-of-the-pass) of the fresh session's read and [the correction's brief](#leads-brief-of-the-passs-correction), and [my read of it](#leads-read-of-the-passs-correction)
-- [Lead's sorting](#leads-sorting-of-the-read-of-the-countdown-and-the-correction) of the read of the countdown and the correction, and [the last correction's brief](#leads-brief-of-the-last-correction)
+- [Lead's sorting](#leads-sorting-of-the-read-of-the-countdown-and-the-correction) of the read of the countdown and the correction, [the last correction's brief](#leads-brief-of-the-last-correction) and [my read of it](#leads-read-of-the-last-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
-- [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness
+- [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24) and [the correction's brief](#leads-brief-of-queue-row-24s-correction)
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
@@ -978,7 +978,7 @@ CHANGELOG, README, `QA_TESTS.md`, CLAUDE.md. The roadmap and the queue are the o
 2. **Name and date.** The entry is headed `4.0.0-beta.0` for the first beta, dated the day it is tagged. Later betas add to it, and the final release renames it to `4.0.0`.
 3. **Say only what was seen.** The entry names what no thermostat has shown yet, from row G's list as it then stands. A sentence that row G later proves wrong is corrected before the final release.
 4. **README, a short paragraph on the beta,** which is removed again at the final release: install `homebridge-warmup4ie-v2@beta`, expect rough edges, report on GitHub. To go back: set held rooms to Auto, then install `@latest`. After 4.0.0 the `beta` name still points at the last beta, so testers move with `@latest`.
-5. **Check every 4.0 sentence** in README, `config.schema.json` and CLAUDE.md against the code as it is after C2, and list any that was wrong. A wrong one in the schema is reported, not changed here.
+5. **One known gap:** the CHANGELOG says that a temperature alone in an Off room is kept for the next Heat, without the exception for the minimum or anything below it. Then **check every 4.0 sentence** in README, `config.schema.json` and CLAUDE.md against the code as it is after C2, and list any that was wrong. A wrong one in the schema is reported, not changed here.
 6. **No version number, tag or date is set in this row** beyond the heading. `npm version` does that, at the owner's word.
 
 **`QA_TESTS.md`**
@@ -1393,6 +1393,19 @@ Small. `src/lib/state.js`, `src/lib/hold.js`, their tests, `test/integration/swi
 
 **Read by** the session that read the two commits: the diff only. Point 2 decides what a later Heat holds, so I read `hold.js` as well.
 
+# Lead's read of the last correction
+
+Read of `src/lib/hold.js` in `54ee635`, built by Sonnet: **accepted.** The rest of the diff is the fresh session's, which accepted it too.
+
+I compared the old and the new decision over 4200 combinations of mode, room state, range and temperature. They differ in one case only: a temperature on its own, below the minimum, in a room that shows Off. It was kept for the next Heat, and is now ignored. Nothing is sent that was not sent before. With the comparison put back, four tests fail.
+
+| The builder's points | Ruling |
+|---|---|
+| 1. A first reading without the temperature or the minutes, and a later one with it, starts the count again | Accepted. Never seen, and it shows too much only by the time between the two |
+| 2. With an inverted range, a temperature below that "minimum" sent alone to an Off room is ignored | Accepted. Nothing is sent, and the kept temperature stays |
+| 3. "Never above the minutes reported" has no test | Accepted. It matters only if the clock is set back during an override |
+| 4. "Or anything below it" added to the texts | Right |
+
 ---
 
 # Lead's brief of queue row 30
@@ -1473,6 +1486,55 @@ The tests and the gate; the live API tests; and on one thermostat: the light mov
 ## Read by
 
 As the pass above.
+
+
+# Lead's read of queue row 24
+
+Security read of `4374b82`, built by Sonnet: **accepted, with a small [correction](#leads-brief-of-queue-row-24s-correction) before 4.0.**
+
+**What I ran,** offline, on a scratch copy:
+
+- Lint, smoke and every test but the random one: 792 passed, 4 skipped.
+- The random test with changes to the light added to it, on 3000 seeds of its own: none flagged.
+- Seven sequences of my own, among them a light change that hangs before an Off, one next to Frost Protection, and a stop.
+- Eleven guards taken out one at a time. A test noticed ten. The eleventh clears a list at a stop that nothing uses afterwards.
+- HAP-NodeJS 2.4.0: which percentages it hands to the plugin.
+
+**Read for the hard-to-undo items (2, 3 and 4):**
+
+| Question | Found |
+|---|---|
+| Can it reach the whole house, or another setting of the thermostat? | No. The room id is checked and declared as required, and the document names only the standby brightness |
+| Can it change the heating? | No. It is no mode, and records none. It takes a turn in the room's queue, so if Warmup hangs on it, an Off behind it waits up to 20 s, as behind any other change |
+| Does anything change for someone who leaves it off? | One thing: the room query. See ruling 1 |
+| Does turning it off undo it? | The lights go at the next start. The level last sent stays on the thermostat |
+
+**The builder's points**
+
+| Point | Ruling |
+|---|---|
+| 1. The room query asks for the level even with the setting off | Right to raise, and my brief asked for it. Asked for only when the setting is on: correction |
+| 2. A brightness write has an entry of its own, not one for the room | Right. A light must not keep a hold made in the app from being remembered |
+| 3. A light stays when a later reading has no level, and a level first reported while running may need a restart | Right as built |
+| 4. A level outside 0 to 10: the light is there and reads off | Accepted. Never seen, and On then sends 5 |
+| 5. An off light shows the level that On brings back | Right, as other dimmable lights do |
+| 6. Off with a brightness in one request sends 0 | Right, as Off wins over a temperature |
+| 7. At a stop, a change in its 300 ms wait is refused and one in the queue is sent | Right, as for a temperature and a child lock |
+
+**Found besides:** a brightness of 1 to 4 % sends level 0, and the light then shows Off. HAP-NodeJS does not round to the ten steps, so Siri or an automation can send it. What a screen does at level 0 has not been seen, so only Off or 0 % should send it.
+
+# Lead's brief of queue row 24's correction
+
+Small. `src/lib/warmup4ie.js`, `src/index.js`, their tests, `test/live/api.test.js`, README, CLAUDE.md, CHANGELOG.
+
+1. **The room query asks for `brightnessStdby` only when `enableScreenBrightness` is on.** With it off, the query is exactly the one of `54ee635`. The client takes the setting from the options it already gets.
+2. **1 to 4 % sends level 1.** 0 % and Off still send 0; everything else rounds as now.
+3. **Texts:** the CHANGELOG and CLAUDE.md no longer say that the level is asked for in any case.
+4. **One more live test,** read-only: with the setting on, the rooms come back and each level is null or a whole number. Only the owner runs it. Without it the live tests would never send the new query.
+
+**Tests.** Shown failing first: the query with the setting off and on, each in full; 1, 4 and 5 % send 1, and 0 % sends 0. The test "the room query asks for it under parameters" then sets the option. No other existing test changes.
+
+**Read by** the session that reads row 24: the diff only. I read the query.
 
 ---
 
