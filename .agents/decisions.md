@@ -26,3 +26,4 @@ Decisions that shape the project, newest last. Neutral wording; the owner's own 
 | 20 | 2026-12-22 | 4.0: should Heat judged from an old reading be fixed in `timed` mode too? | Yes. Heat acts on the last change made, in both modes. [Brief](handoffs/permanent-hold.md#leads-brief-of-row-c) |
 | 21 | 2026-12-22 | Should the plugin offer screen brightness in HomeKit? | Yes, as an option that is off by default, shown as a dimmable light, after 4.0. Which brightness values get a tile is still open |
 | 22 | 2026-12-22 | Should the plugin show a second location on the same account? | No: skipped. It stays the first location only |
+| 23 | 2026-12-22 | One release per feature step, or one large one? | One: 4.0, holding everything planned as 3.13.4, 4.0, 4.1 and 4.2. It replaces "after 4.0" in decision 21. Whether 3.13.3 still goes out on its own is not yet answered |

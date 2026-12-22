@@ -37,7 +37,7 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 - Heat holds the temperature you last chose or, without one, the room's Warmup comfort temperature.
 - Auto follows the schedule.
 - A temperature sent on its own to a room that is Off, or under Frost Protection or Vacation, leaves the room as it is and is used at the next Heat.
-- Turning Frost Protection off returns rooms to their schedule. Restoring holds is later work.
+- Turning Frost Protection off returns rooms to their schedule. Restoring holds is planned for 4.0 and not built.
 
 **Also written and unreleased**, shipping with 4.0: Warmup is read back about two and fifteen seconds after a change; Off wins over a temperature sent with it.
 
@@ -50,7 +50,9 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 | Frost and Vacation notes, release text, check on a real host | After the build |
 | A beta, then 4.0 | A beta is agreed; the release workflow can publish one, not yet tried |
 
-**Later, not in 4.0:** screen brightness as an optional dimmable light, off by default; restoring holds after Frost Protection; holding "until the next heating period".
+**One release** ([decision 23](.agents/decisions.md)). 4.0 also holds: fixes for a failed start and for Frost Protection switched off when it is not on; holds that survive Frost Protection and Vacation; a setting for the Vacation temperature; and screen brightness as an optional dimmable light, off by default.
+
+**Not scheduled:** holding "until the next heating period".
 
 **Open:** what an Off room's tile shows instead of 5 °C, and what Apple Home and Siri actually send for scenes.
 
@@ -256,7 +258,7 @@ A grab bag of features ranging from purely additive (no GraphQL changes) to "nee
 | **`FirmwareRevision` from `appFw`** | ✅ shipped v3.5.0 | ~30 min | Real device firmware on the (i) info card (validated against HAP's SemVer-ish regex; falls back to plugin version on anything weird). |
 | **Child lock toggle** | ✅ shipped v3.7.0 | ~1 h | `Service.LockMechanism` per Thermostat → `deviceAdvanced(lid, rid, lock: Boolean!)`. Disables the physical touch screen. |
 | **Sensor offsets via Eve admin tab** | 🚫 won't fix | ~2 h | Niche admin task. The path through Eve's admin tab + custom Eve characteristics adds dependencies for marginal user value. Use the Warmup app. |
-| **Display brightness control** | agreed for after 4.0 | — | An optional dimmable light per thermostat, off by default ([decision 21](.agents/decisions.md)). Apple Home shows it as a light, so "turn off all the lights" dims it too. |
+| **Display brightness control** | agreed for 4.0 | — | An optional dimmable light per thermostat, off by default ([decision 21](.agents/decisions.md)). Apple Home shows it as a light, so "turn off all the lights" dims it too. |
 | **Schedule introspection (read-only)** | 🚫 won't fix | ~1 h | HomeKit has no thermostat-schedule UI. Data would only sit in `accessory.context` for power users via Eve/HA. Warmup app's schedule editor beats anything we could surface here. |
 
 ---
