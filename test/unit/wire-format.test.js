@@ -5,6 +5,53 @@
 const { Warmup4IE } = require('../../src/lib/warmup4ie');
 const { stubGraphQLClient } = require('../helpers');
 
+// The room query in full. What it asks of `parameters` depends on a setting.
+const roomQuery = (parameters) => `
+  query OwnedAndRooms {
+    user {
+      owned {
+        id
+        name
+        rooms {
+          id
+          roomName
+          runMode
+          roomMode
+          targetTemp
+          currentTemp
+          mainTemp
+          mainLabel
+          secondaryTemp
+          secondaryLabel
+          overrideDur
+          overrideTemp
+          fixedTemp
+          comfortTemp
+          energy
+          cost
+          total
+          thermostat4ies {
+            deviceSN
+            heatingTarget
+            appFw
+            wifiFw
+            airTemp
+            floor1Temp
+            floor2Temp
+            minTemp
+            maxTemp
+            lastPoll
+            isFaultAir
+            isFaultFloor1
+            isFaultFloor2
+            parameters { ${parameters} }
+          }
+        }
+      }
+    }
+  }
+`.trim();
+
 describe('GraphQL wire-format builders', () => {
   describe('setRoomOff', () => {
     test('uses the deviceOff mutation with lid and rid (per-room hard off)', async () => {
@@ -229,9 +276,29 @@ describe('GraphQL wire-format builders', () => {
     // Warmup reads it as `brightnessStdby` and writes it as `brightnessStandby`.
     test('the room query asks for it under parameters, by its name for reading', async () => {
       const { client, captured } = stubGraphQLClient(Warmup4IE, { graphqlResponse: { user: { owned: [{ id: 1 }] } } });
+      client._enableScreenBrightness = true;
       await client.getStatus();
       expect(captured[0].query).toContain('parameters { outputStatus lock brightnessStdby }');
       expect(captured[0].query).not.toContain('brightnessStandby');
+    });
+
+    // Asked for only with the Screen light on, as an account that refused the
+    // field would lose every poll.
+    test.each([
+      { options: {}, parameters: 'outputStatus lock' },
+      { options: { enableScreenBrightness: false }, parameters: 'outputStatus lock' },
+      { options: { enableScreenBrightness: true }, parameters: 'outputStatus lock brightnessStdby' }
+    ])('with options $options the whole room query is as written', async ({ options, parameters }) => {
+      const client = new Warmup4IE(options);
+      const sent = [];
+      client._graphql = async (query) => {
+        sent.push(query);
+        return { user: { owned: [{ id: 1 }] } };
+      };
+
+      await client.getStatus();
+
+      expect(sent).toEqual([roomQuery(parameters)]);
     });
 
     // Level 0 is a level; an absent one must not become it.

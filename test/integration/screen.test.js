@@ -76,6 +76,31 @@ describe('the Screen light', () => {
       expect(light(SECOND)).toBeUndefined();
     });
 
+    test.each([255, -1, 4.5])('a room whose level is %p at the start gets no light either', async (level) => {
+      await start([{}, { brightnessStdby: level }]);
+
+      expect(light(FIRST)).toBeDefined();
+      expect(light(SECOND)).toBeUndefined();
+    });
+
+    test.each([null, 255])('a light already there stays when a restart reads %p', async (level) => {
+      await start();
+      warmup.change(FIRST, { brightnessStdby: level });
+
+      await restart(ON);
+
+      expect(light().name).toBe(`Room ${FIRST} Screen`);
+    });
+
+    // The simulated Warmup returns the level whatever is asked for, so this looks
+    // at the query itself.
+    test.each([[{}, false], [ON, true]])('with %o the room query asks for the level: %p', async (config, asked) => {
+      await start([{}], config);
+
+      const queries = globalThis.fetch.mock.calls.map(([, init]) => JSON.parse(init.body).query).filter(Boolean);
+      expect(queries.map((query) => query.includes('brightnessStdby'))).toEqual([asked]);
+    });
+
     test('the setting off, then on, then off again', async () => {
       await start([{}], {});
       expect(light()).toBeUndefined();
@@ -112,6 +137,14 @@ describe('the Screen light', () => {
       expect(warmup.sent()).toEqual([`screen 7 ${FIRST}`]);
       expect(warmup.room(FIRST).brightnessStdby).toBe(7);
       expect(warmup.count('query')).toBe(readings);
+    });
+
+    test.each([[0, 0], [1, 1], [4, 1], [5, 1]])('%i %% is sent as level %i', async (percent, level) => {
+      await start();
+
+      await expect(after(dim(percent))).resolves.toBe('success');
+
+      expect(warmup.sent()).toEqual([`screen ${level} ${FIRST}`]);
     });
 
     test('a drag sends once, with the last value, and answers every caller', async () => {
@@ -216,6 +249,53 @@ describe('the Screen light', () => {
       expect(warmup.sent()).toEqual([`screen 0 ${FIRST}`]);
     });
 
+    test.each(['On first', 'brightness first'])('On with 0 %% in one request (%s) sends 0', async (order) => {
+      await start();
+      const writes = [() => turn(true), () => dim(0)];
+      if (order === 'brightness first') writes.reverse();
+
+      const written = Promise.all(writes.map((write) => write()));
+      await settle();
+
+      await expect(written).resolves.toEqual(['success', 'success']);
+      expect(warmup.sent()).toEqual([`screen 0 ${FIRST}`]);
+    });
+
+    // Two requests, the second still within the wait of the first.
+    test.each([
+      { asked: 'Off, then 40 %', first: () => turn(false), then: () => dim(40), level: 4 },
+      { asked: '0 %, then On', first: () => dim(0), then: () => turn(true), level: 7 }
+    ])('$asked in a later request, sends $level', async ({ first, then, level }) => {
+      await start();
+
+      const written = [first()];
+      await advance(100);
+      written.push(then());
+      await advance(299);
+      expect(warmup.sent()).toEqual([]);
+      await advance(1);
+
+      await expect(Promise.all(written)).resolves.toEqual(['success', 'success']);
+      expect(warmup.sent()).toEqual([`screen ${level} ${FIRST}`]);
+    });
+
+    test('On asked while a brightness waits behind a slow write sends that level', async () => {
+      await start();
+      const held = warmup.hold('deviceFixed');
+      const written = [plugin.temperature(FIRST, 22)];
+      await settle();
+      written.push(dim(40));
+      await settle();                                   // queued behind the hold
+      written.push(turn(true));
+      await settle();
+
+      held.release();
+      await advance(0);
+
+      await expect(Promise.all(written)).resolves.toEqual(['success', 'success', 'success']);
+      expect(warmup.sent()).toEqual([`hold 22 ${FIRST}`, `screen 4 ${FIRST}`, `screen 4 ${FIRST}`]);
+    });
+
     test('a refused change is told to HomeKit and logged, and its level is not remembered', async () => {
       await start();
       warmup.next('deviceAdvanced', { refuse: true });
@@ -279,6 +359,24 @@ describe('the Screen light', () => {
       login.release();
       await advance(0);
     });
+
+    test('before a start it is refused at once, not after the wait', async () => {
+      warmup = new SimulatedWarmup([{ id: FIRST }]);
+      restoreFetch = warmup.install();
+      const login = warmup.hold('login');
+      const tile = loadPlugin().cachedRoom(FIRST);
+      const cachedLight = tile.addService(Service.Lightbulb, `Room ${FIRST} Screen`, 'screen');
+      plugin = await runPlugin(ON, { cached: [tile] });
+      const answered = jest.fn();
+
+      told(cachedLight.getCharacteristic(Characteristic.On).write(false)).then(answered);
+      await advance(0);
+
+      expect(answered).toHaveBeenCalledWith(FAILED);
+      plugin.platform.shutdown();
+      login.release();
+      await advance(0);
+    });
   });
 
   describe('what a reading shows', () => {
@@ -291,6 +389,15 @@ describe('the Screen light', () => {
       expect(shown()).toEqual([true, 70]);
       await after(turn(true));
       expect(warmup.sent()).toEqual([`screen 7 ${FIRST}`]);
+    });
+
+    test('nor is one that is not a whole number', async () => {
+      await start();
+      warmup.change(FIRST, { brightnessStdby: 4.5 });
+
+      await poll();
+
+      expect(shown()).toEqual([true, 70]);
     });
 
     test('a reading asked for before a change does not turn the light back', async () => {

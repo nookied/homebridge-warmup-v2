@@ -14,14 +14,14 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
 - **Screen brightness in HomeKit, off by default.** With
   `"enableScreenBrightness": true` each thermostat gets a dimmable light,
   `<room> Screen`, for the brightness of its screen while nobody is using it, in
-  steps of 10 %. Off sends Warmup's level 0, and On returns to the last level
-  above 0, or 50 % if none is known. **HomeKit treats it as any light**, so
-  "turn off all the lights" dims the screens too. A thermostat that reports no
-  level gets no light. Some models may accept the command and ignore it; only
-  one device has been tried, and what a screen does at level 0 has not been
-  checked. Setting it back to `false` removes the lights at the next start.
-  The room query now also asks for this level, whether or not the setting is
-  on.
+  steps of 10 %. Off, or 0 %, sends Warmup's level 0, 1 to 4 % sends level 1,
+  and On returns to the last level above 0, or 50 % if none is known. **HomeKit
+  treats it as any light**, so "turn off all the lights" dims the screens too.
+  A thermostat that reports no level gets no light. Some models may accept the
+  command and ignore it; only one device has been tried, and what a screen does
+  at level 0 has not been checked. Setting it back to `false` removes the
+  lights at the next start. With the setting on, the room query also asks for
+  this level.
 
 ### Changed (breaking)
 

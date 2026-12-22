@@ -234,8 +234,8 @@ function warmup4iePlatform(log, config = {}, api) {
   // whose cloud call has not started, oldest first. Off, shutdown() and a newer
   // temperature all look here. See handleTargetTemperatureSet.
   this._unsentTemperatures = new Map();
-  // Map<screenKey, {change, timer, promise, resolve, reject}> — Screen light
-  // changes still in their wait. See handleScreenSet.
+  // Map<screenKey, {change, step, timer, promise, resolve, reject}> — Screen
+  // light changes still in their wait. See handleScreenSet.
   this._unsentScreens = new Map();
   // Map<UUID, Promise> — tail of the serialized cloud-write chain for each
   // accessory. See enqueueAccessoryWrite: without it two writes for the same
@@ -669,14 +669,14 @@ function attachAccessoryServices(platform, accessory, room) {
   }
 
   // The standby screen brightness as a dimmable light, only when asked for. A
-  // room that reports no level gets none; a light already there stays, as a
-  // reading can lack the level for a while. Not linked to the Thermostat:
+  // room that reports no level to show gets none; a light already there stays,
+  // as a reading can lack the level for a while. Not linked to the Thermostat:
   // linking broke renaming in 3.10.3.
   let light = accessory.getService(Service.Lightbulb);
   if (!platform.enableScreenBrightness) {
     if (light) accessory.removeService(light);
   } else {
-    if (!light && Number.isFinite(room.standbyBrightness)) {
+    if (!light && isScreenLevel(room.standbyBrightness)) {
       light = accessory.addService(Service.Lightbulb, `${room.roomName} Screen`, SCREEN_SUBTYPE);
     }
     if (light) light.getCharacteristic(Characteristic.Brightness).setProps({ minStep: 10 });
@@ -781,13 +781,18 @@ function rememberHold(platform, room, requestedAt) {
   accessory.context.chosenTemp = room.targetTemp;
 }
 
+// Warmup's standby levels are the whole numbers from 0 to 10.
+function isScreenLevel(level) {
+  return Number.isInteger(level) && level >= 0 && level <= MAX_SCREEN_LEVEL;
+}
+
 // Puts a reading's standby brightness on the Screen light, and keeps the last
-// level above 0 for On. Warmup's levels are 0 to 10; anything else is not shown.
+// level above 0 for On. Anything that is not a level is not shown.
 function showScreen(platform, room, requestedAt) {
   const accessory = platform.accessories.get(uuidForRoom(room.roomId));
   const light = accessory && accessory.getService(Service.Lightbulb);
   const level = room.standbyBrightness;
-  if (!light || !Number.isInteger(level) || level < 0 || level > MAX_SCREEN_LEVEL) return;
+  if (!light || !isScreenLevel(level)) return;
   if (isStaleReading(platform, screenKey(accessory.UUID), requestedAt)) return;
 
   if (level > 0) accessory.context.screenLevel = level;
@@ -1338,7 +1343,8 @@ async function handleChildLockSet(platform, accessory, value) {
 // ---------------------------------------------------------------------------
 
 // `change` is { on } or { percent }. On and a brightness sent together, and the
-// values of a drag, gather through the slider's wait and make one write.
+// values of a drag, gather through the slider's wait and make one write. Off, or
+// 0 %, wins only over what came in the same request: a later one replaces it.
 function handleScreenSet(platform, accessory, change) {
   platform.log.debug('Set Screen for %s → %o', accessory.displayName, change);
   if (!platform.thermostats) return Promise.reject(notReadyError());
@@ -1350,6 +1356,11 @@ function handleScreenSet(platform, accessory, change) {
     entry.promise = new Promise((resolve, reject) => Object.assign(entry, { resolve, reject }));
     platform._unsentScreens.set(key, entry);
   }
+  // One request is what HomeKit asks in one synchronous step.
+  const step = currentStep(platform);
+  const dark = entry.change.on === false || entry.change.percent === 0;
+  if (dark && entry.step !== step) entry.change = {};
+  entry.step = step;
   Object.assign(entry.change, change);
   clearTimeout(entry.timer);
   entry.timer = setTimeout(() => sendScreen(platform, accessory, entry), SLIDER_DEBOUNCE_MS);
@@ -1372,11 +1383,11 @@ async function sendScreen(platform, accessory, entry) {
 }
 
 // At its turn. Off wins over a brightness sent with it; On alone returns to the
-// last level above 0.
+// last level above 0. Any brightness above 0 % is sent as a level above 0.
 async function writeScreen(platform, accessory, { on, percent }) {
   let level;
   if (on === false) level = 0;
-  else if (percent !== undefined) level = Math.round(percent / 10);
+  else if (percent !== undefined) level = percent > 0 ? Math.max(1, Math.round(percent / 10)) : 0;
   else level = accessory.context.screenLevel || DEFAULT_SCREEN_LEVEL;
 
   await platform.thermostats.setRoomStandbyBrightness(accessory.context.roomId, level);

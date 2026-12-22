@@ -103,13 +103,18 @@ const GQL_OWNED_AND_ROOMS = `
             isFaultAir
             isFaultFloor1
             isFaultFloor2
-            parameters { outputStatus lock brightnessStdby }
+            parameters { outputStatus lock }
           }
         }
       }
     }
   }
 `.trim();
+
+// With the Screen light on, the standby brightness is asked for as well, and only
+// then: an account that refused the field would lose every poll.
+const GQL_OWNED_AND_ROOMS_SCREEN = GQL_OWNED_AND_ROOMS
+  .replace('outputStatus lock', 'outputStatus lock brightnessStdby');
 
 const GQL_DEVICE_PROGRAM = 'mutation DeviceProgram($lid: Int!, $rid: Int) { deviceProgram(lid: $lid, rid: $rid) }';
 const GQL_DEVICE_OFF = 'mutation DeviceOff($lid: Int!, $rid: Int) { deviceOff(lid: $lid, rid: $rid) }';
@@ -192,6 +197,7 @@ class Warmup4IE {
     this._username = options.username;
     this._password = options.password;
     this._duration = options.duration;
+    this._enableScreenBrightness = Boolean(options.enableScreenBrightness);
     this._token = null;
     this._locId = null;
     this.room = [];
@@ -311,7 +317,9 @@ class Warmup4IE {
   // We pick `owned[0]` (by design — multi-location accounts use the first
   // location only) and store its id as `_locId` for use by write mutations.
   async _fetchRooms() {
-    const data = await this._authenticatedGraphQL(GQL_OWNED_AND_ROOMS);
+    const data = await this._authenticatedGraphQL(
+      this._enableScreenBrightness ? GQL_OWNED_AND_ROOMS_SCREEN : GQL_OWNED_AND_ROOMS
+    );
     const owned = (data && data.user && data.user.owned) || [];
     const first = owned[0];
     if (!first) throw new Error('No locations on Warmup account.');
@@ -506,8 +514,9 @@ function normalizeRoom(r) {
     // practice). Cast to boolean for HomeKit; null when the field isn't
     // in the payload (older API responses).
     lock: typeof lockValue === 'number' ? lockValue !== 0 : null,
-    // Standby screen brightness, 0 to 10, or null when not reported. Nothing is
-    // scaled: tenths() is used so that an absent level does not become 0.
+    // Standby screen brightness, 0 to 10, or null when not reported or not asked
+    // for. Nothing is scaled: tenths() is used so that an absent level does not
+    // become 0.
     standbyBrightness: tenths(params.brightnessStdby),
     lastPoll: t.lastPoll,
     // Real "is currently heating" relay signal — non-zero when the relay

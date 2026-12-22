@@ -107,6 +107,25 @@ liveDescribe('Warmup4IE — live API', () => {
     });
   });
 
+  // With the Screen light on, the one room query asks for the standby level as
+  // well, so an account that rejected the field would fail every poll. Read-only.
+  test('with the screen setting on, the rooms come back, each level null or a whole number', async () => {
+    const rooms = await new Promise((resolve, reject) => {
+      new Warmup4IE({
+        username: process.env.WARMUP_USERNAME,
+        password: process.env.WARMUP_PASSWORD,
+        refresh: 60,
+        duration: 60,
+        enableScreenBrightness: true
+      }, (err, found) => (err ? reject(err) : resolve(found)));
+    });
+
+    expect(rooms.length).toBeGreaterThanOrEqual(1);
+    rooms.forEach((room) => {
+      expect(room.standbyBrightness === null || Number.isInteger(room.standbyBrightness)).toBe(true);
+    });
+  }, 30000);
+
   // Destructive cycle: turns off the whole location, waits, restores schedule.
   // Gated separately because it briefly stops the heating.
   if (process.env.WARMUP_LIVE_DESTRUCTIVE === '1') {

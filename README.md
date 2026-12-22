@@ -180,11 +180,11 @@ Slider drags in the Home app are debounced to 300 ms — the plugin sends one AP
 Off unless you set `"enableScreenBrightness": true`. Each thermostat then has a dimmable light, `<room> Screen`, for how bright its screen is while nobody is using it (standby). The brightness while in use is not offered.
 
 - **HomeKit treats it as any other light.** "Turn off all the lights", a room's lights or a scene that switches lights off dims the screens too.
-- Brightness moves in steps of 10 %, which are Warmup's levels 0 to 10.
-- **Off** sends level 0. What a screen does at that level, fully dark or faintly lit, has not been checked on a thermostat.
+- Brightness moves in steps of 10 %, which are Warmup's levels 0 to 10. A brightness of 1 to 4 % is sent as level 1.
+- **Off**, or 0 %, sends level 0. What a screen does at that level, fully dark or faintly lit, has not been checked on a thermostat.
 - **On** returns to the last level above 0, or 50 % if none is known. A brightness sent together with On is used instead.
 - A level changed on the thermostat shows in Home after a poll.
-- A thermostat that reports no level gets no light.
+- A thermostat that reports no level gets no light. One that reports none when Homebridge starts gets its light at the next restart, not while running, unless a room is added or removed.
 - **Some models may accept the command and ignore it**, so check the screen itself. Only one device has been tried.
 
 ### Modes
