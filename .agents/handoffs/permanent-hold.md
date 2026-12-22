@@ -15,7 +15,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, [the sorting](#leads-sorting-of-the-read-of-the-pass) of the fresh session's read and [the correction's brief](#leads-brief-of-the-passs-correction), and [my read of it](#leads-read-of-the-passs-correction)
 - [Lead's sorting](#leads-sorting-of-the-read-of-the-countdown-and-the-correction) of the read of the countdown and the correction, [the last correction's brief](#leads-brief-of-the-last-correction) and [my read of it](#leads-read-of-the-last-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
-- [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24) and [the correction's brief](#leads-brief-of-queue-row-24s-correction)
+- [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-24) and [the correction's brief](#leads-brief-of-queue-row-24s-correction)
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
@@ -992,7 +992,7 @@ It still describes 3.x. These lines fail on a correct 4.0:
 | 5 | Set a 5-minute override and wait | Only with `holdMode: "timed"` |
 | 6 | Off, Heat, Off, Heat leaves no orphaned override | The last tap counts |
 
-7. Add one 4.0 section with what only a real host can show, taken from [row C's list](#owed-at-row-g-for-row-c), row D's, and the notes in the queue: the Off scene, the scene with Heat, and a held room set to Auto showing the schedule temperature within about 20 s. Mark the steps that affect the whole house. Do not repeat what the offline tests prove.
+7. Add one 4.0 section with what only a real host can show, taken from [row C's list](#owed-at-row-g-for-row-c), row D's, and the notes in the queue: the Off scene, the scene with Heat, and a held room set to Auto showing the schedule temperature within about 20 s. Mark the steps that affect the whole house. Do not repeat what the offline tests prove. Add the Screen light, with the setting on: it moves the screen, what Off does and whether a touch wakes it, On brings the level back, a level set on the thermostat shows after a poll, and turning the setting off removes the light.
 8. Add the checks after the first beta: `npm view homebridge-warmup4ie-v2 dist-tags` shows `beta` on it and `latest` unchanged, and the GitHub release says "Pre-release".
 9. The release log at the end of the file stays as it is.
 
@@ -1516,12 +1516,25 @@ Security read of `4374b82`, built by Sonnet: **accepted, with a small [correctio
 | 1. The room query asks for the level even with the setting off | Right to raise, and my brief asked for it. Asked for only when the setting is on: correction |
 | 2. A brightness write has an entry of its own, not one for the room | Right. A light must not keep a hold made in the app from being remembered |
 | 3. A light stays when a later reading has no level, and a level first reported while running may need a restart | Right as built |
-| 4. A level outside 0 to 10: the light is there and reads off | Accepted. Never seen, and On then sends 5 |
+| 4. A level outside 0 to 10: the light is there and reads off | Accepted at first. After the fresh read: no light, see the correction |
 | 5. An off light shows the level that On brings back | Right, as other dimmable lights do |
-| 6. Off with a brightness in one request sends 0 | Right, as Off wins over a temperature |
+| 6. Off with a brightness in one request sends 0 | Right for one request. It must not reach a later one, see the correction |
 | 7. At a stop, a change in its 300 ms wait is refused and one in the queue is sent | Right, as for a temperature and a child lock |
 
 **Found besides:** a brightness of 1 to 4 % sends level 0, and the light then shows Off. HAP-NodeJS does not round to the ten steps, so Siri or an automation can send it. What a screen does at level 0 has not been seen, so only Off or 0 % should send it.
+
+# Lead's sorting of the read of queue row 24
+
+A fresh session read `4374b82`: it matches the brief, with no fault in holds, modes, switches or the queue. It confirmed both points already in the correction. The rest:
+
+| Found | Goes to |
+|---|---|
+| A level outside 0 to 10 still creates a light, shown Off | Correction, point 3 |
+| Off, then a brightness in a later request within 300 ms, sends only 0, and both are told it worked | Correction, point 4. The later request is the last thing asked for |
+| A thermostat that reports no level at start gets no light until a restart or a change in the list of rooms, and no text says so | Correction, point 5. The behaviour stays |
+| No test holds: a light stays when a reading lacks the level; On's level is chosen at its turn; the refusal before a start; whole levels only | Correction, tests |
+| No test holds: the list cleared at a stop, and the write record deleted with its room | No test. Both only tidy up, and nothing reads them afterwards |
+| `QA_TESTS.md` has no check of the light | Row F, point 7 |
 
 # Lead's brief of queue row 24's correction
 
@@ -1529,12 +1542,18 @@ Small. `src/lib/warmup4ie.js`, `src/index.js`, their tests, `test/live/api.test.
 
 1. **The room query asks for `brightnessStdby` only when `enableScreenBrightness` is on.** With it off, the query is exactly the one of `54ee635`. The client takes the setting from the options it already gets.
 2. **1 to 4 % sends level 1.** 0 % and Off still send 0; everything else rounds as now.
-3. **Texts:** the CHANGELOG and CLAUDE.md no longer say that the level is asked for in any case.
-4. **One more live test,** read-only: with the setting on, the rooms come back and each level is null or a whole number. Only the owner runs it. Without it the live tests would never send the new query.
+3. **No light for a level that cannot be shown.** Creating the light and showing a level use the same check: a whole number from 0 to 10. A light already there still stays.
+4. **Off, or 0 %, wins only over what came in the same request.** A request that comes later, still within the 300 ms, replaces it: Off, then 40 %, sends 4; 0 %, then On, returns to the last level. One request is what HomeKit asks in one synchronous step, as for the queues. It stays one write, 300 ms after the last change, and every caller is answered.
+5. **Texts:** the CHANGELOG and CLAUDE.md no longer say that the level is asked for in any case. The README says that a thermostat which reports no level when Homebridge starts gets its light at the next restart, not while running.
+6. **One more live test,** read-only: with the setting on, the rooms come back and each level is null or a whole number. Only the owner runs it. Without it the live tests would never send the new query.
 
-**Tests.** Shown failing first: the query with the setting off and on, each in full; 1, 4 and 5 % send 1, and 0 % sends 0. The test "the room query asks for it under parameters" then sets the option. No other existing test changes.
+**Tests.** Shown failing first: the query with the setting off and on, each in full; 1 and 4 % send 1 (5 % already does), and 0 % sends 0; levels 255, -1 and 4.5 at start give no light; Off, then 40 % 100 ms later, sends 4, and 0 %, then On, sends the last level.
 
-**Read by** the session that reads row 24: the diff only. I read the query.
+These pass on the old code, so each is shown to fail with its guard taken out: after a restart whose reading lacks the level, the light is still there; On asked while a brightness waits behind a slow write sends that brightness's level; before a start, a change is refused at once, not after the 300 ms; a level of 4.5 in a later reading is not shown.
+
+The test "the room query asks for it under parameters" then sets the option. No other existing test changes.
+
+**Read by** the session that reads row 24: the diff only. I read the query and point 4.
 
 ---
 
