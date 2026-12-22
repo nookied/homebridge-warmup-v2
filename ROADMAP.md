@@ -19,11 +19,39 @@ Everything else is incremental polish on top of those three.
 
 ---
 
-## Where we are today (v3.13.1)
+## Where we are today (v3.13.2)
 
 ✅ **Homebridge Verified** (2026-08-30). GraphQL transport, per-room hard-off, explicit override duration in minutes, native fetch transport, token refresh, surfaced HAP errors, debounced HomeKit writes, config UI schema, labelled secondary temperature reading, full offline test suite, opt-in live tests, CI on Node 22/24/26, tag-driven npm publish with provenance via OIDC trusted publishing (no npm token), Apache-2.0 LICENSE, README + CHANGELOG + QA_TESTS, fork-isolated from upstream, and a single runtime dependency (`debug`) since `fakegato-history` was vendored in v3.13.1.
 
 ⚠️ Single-location operation, generic model metadata, and no surfaced cost history remain. Heating state now prefers Warmup's relay/output signal with temperature-delta inference only as a fallback.
+
+---
+
+## Next: 4.0 — a temperature you set stays set
+
+**Not released, and the main change is not built yet.** The order of work and each item's status are in the [queue](.agents/queue.md); the design is in [CLAUDE.md](CLAUDE.md#planned-40-permanent-hold-agreed-2026-12-22-not-built-yet) and the plan in [the permanent-hold package](.agents/handoffs/permanent-hold.md). It is a major version because it changes what a HomeKit action does for existing users.
+
+A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviour. In `permanent`:
+
+- A temperature change holds until you choose Auto or Off.
+- Heat holds the temperature you last chose or, without one, the room's Warmup comfort temperature.
+- Auto follows the schedule.
+- A temperature sent on its own to a room that is Off, or under Frost Protection or Vacation, leaves the room as it is and is used at the next Heat.
+- Turning Frost Protection off returns rooms to their schedule. Restoring holds is later work.
+
+**Already written and unreleased**, shipping with 4.0: Warmup is read back about two seconds after a change; Off wins over a temperature sent with it.
+
+| Step | Status (2026-12-22) |
+|---|---|
+| Read-only check on real hardware | Done |
+| Write test on one real room (`tools/probe-hold.js --write`) | Script being corrected; then the owner runs it |
+| Build permanent hold | Waits for the write test |
+| Frost and Vacation notes, child-lock check, release text, check on a real host | After the build |
+| A beta, then 4.0 | A beta is agreed; the release workflow needs a `beta` channel first |
+
+**Later, not in 4.0:** restoring holds after Frost Protection; holding "until the next heating period".
+
+**Open:** what an Off room's tile shows instead of 5 °C, and what Apple Home and Siri actually send for scenes.
 
 ---
 
