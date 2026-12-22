@@ -30,7 +30,7 @@ const { Warmup4IE } = require('./lib/warmup4ie');
 const {
   deriveCurrentHeatingState, deriveTargetHeatingState, startCountdown, readCountdown
 } = require('./lib/state');
-const { decide, isInRange } = require('./lib/hold');
+const { decide, isAboveMinimum, isInRange } = require('./lib/hold');
 const { deriveFirmwareRevision, deriveTotalConsumption } = require('./lib/metadata');
 const { resolveFormats, resolvePerms } = require('./lib/hap-compat');
 const { version: PLUGIN_VERSION, name: PLUGIN_NAME } = require('../package.json');
@@ -239,6 +239,8 @@ function warmup4iePlatform(log, config = {}, api) {
   // Map<UUID, {mode, settledAt}> — what the last mode write to each room made it,
   // and when that write settled. A null mode is unknown. See roomNow.
   this._lastModes = new Map();
+  // Whether any reading since the start has shown `anti_frost`. See noteReading.
+  this._frostSeen = false;
   // {requestedAt, rooms} — the reading that decisions made together share, and
   // the releases of those waiting to take one. See readForDecision.
   this._sharedReading = null;
@@ -308,6 +310,7 @@ warmup4iePlatform.prototype = {
       }
 
       this.thermostats = client;
+      noteReading(this, rooms);
       this.log.info('Found %s room(s)', rooms.length);
       logSensorModes(this, rooms);
       this.reconcileAccessories(rooms);
@@ -435,6 +438,7 @@ warmup4iePlatform.prototype = {
     try {
       if (!this.thermostats) return;
       const rooms = await this.thermostats.getStatus();
+      noteReading(this, rooms);
       if (this._stopped) return;
       const isStale = (accessoryUuid) => isStaleReading(this, accessoryUuid, requestedAt);
       // Rooms can be added or removed in the MyHeating app while Homebridge
@@ -935,7 +939,16 @@ async function readForDecision(platform, notBefore) {
     });
     platform._sharedReading = reading = taken;
   }
-  return { requestedAt: reading.requestedAt, rooms: await reading.rooms };
+  const rooms = await reading.rooms;
+  noteReading(platform, rooms);
+  return { requestedAt: reading.requestedAt, rooms };
+}
+
+// The name `anti_frost` comes from Warmup's schema and has not been seen on a
+// real account. Every reading passes here, to note whether one has shown it: see
+// mayBeInFrost.
+function noteReading(platform, rooms) {
+  if (rooms.some((room) => room.runMode === 'anti_frost')) platform._frostSeen = true;
 }
 
 // Resolves once performance.now() reaches `time`, or at shutdown().
@@ -1009,16 +1022,15 @@ function sendHold(platform, accessory, temperature, room) {
     platform.thermostats.setRoomFixed(accessory.context.roomId, temperature / 10));
 }
 
-// Permanent mode's Heat at its turn: at most one write. The room's minimum does
-// not count as a temperature sent with it.
+// Permanent mode's Heat at its turn: at most one write.
 async function sendHeat(platform, accessory, temperatures) {
   const cached = accessory.context.room || {};
   // With a temperature to hold, the room need not be looked at.
-  const room = temperatures.some((temperature) => temperature !== cached.minTemp)
+  const room = temperatures.some((temperature) => isAboveMinimum(temperature, cached))
     ? roomFor(accessory, cached, null)
     : await roomNow(platform, accessory);
 
-  const decision = decide('heat', temperatures.filter((temperature) => temperature !== room.minTemp), room);
+  const decision = decide('heat', temperatures, room);
   if (decision.write === 'hold') {
     await sendHold(platform, accessory, decision.temperature, room);
   } else if (decision.write === 'schedule') {
@@ -1580,8 +1592,9 @@ async function writeSwitch(platform, spec, on, rooms) {
   return accepted;
 }
 
-// Whether any room may be under Frost Protection, judged as for any decision
-// about a room.
+// Whether Frost Protection off has anything to end. Each room is judged by the
+// plugin's own write while that is under 15 s old, and otherwise by a new
+// reading, or while Homebridge stops by the last reading shown.
 async function mayBeInFrost(platform, rooms) {
   const written = rooms.map((accessory) => recentMode(platform, accessory.UUID));
   if (written.includes('anti_frost')) return true;
@@ -1590,14 +1603,25 @@ async function mayBeInFrost(platform, rooms) {
   const unwritten = rooms.filter((accessory) => !recentMode(platform, accessory.UUID));
   const reading = await readForDecision(platform,
     Math.max(-Infinity, ...unwritten.map((accessory) => readableFrom(platform, accessory.UUID))));
-  if (!reading) return true;                  // Homebridge is stopping: send it
-  if (!reading.rooms.length) throw new Error('Warmup reports no rooms, so nothing was sent');
+  let seen;
+  if (reading) {
+    if (!reading.rooms.length) throw new Error('Warmup reports no rooms, so nothing was sent');
+    reading.rooms.forEach((room) => rememberHold(platform, room, reading.requestedAt));
+    seen = reading.rooms.map((room) => ({ key: uuidForRoom(room.roomId), runMode: room.runMode }));
+  } else {
+    // Homebridge is stopping.
+    seen = rooms.map((accessory) => ({ key: accessory.UUID, runMode: accessory.context.room?.runMode }));
+  }
 
-  reading.rooms.forEach((room) => rememberHold(platform, room, reading.requestedAt));
-  return reading.rooms.some((room) => {
-    const mode = recentMode(platform, uuidForRoom(room.roomId)) || room.runMode;
-    return !mode || mode === 'anti_frost';
-  });
+  const modes = seen.map(({ key, runMode }) => recentMode(platform, key) || runMode);
+  // With no mode at all there is nothing to go by. A room without one, next to
+  // rooms with one, is no reason to end every hold in the house.
+  if (modes.includes('anti_frost') || !modes.some(Boolean)) return true;
+  // In case Warmup has another name for it: until a reading has shown the one the
+  // plugin knows, a Frost Protection on that Warmup accepted counts for as long
+  // as it is the plugin's last write to a room.
+  return !platform._frostSeen
+    && seen.some(({ key }) => platform._lastModes.get(key)?.mode === 'anti_frost');
 }
 
 // Reflect actual location-mode state on the Switch characteristics. If any

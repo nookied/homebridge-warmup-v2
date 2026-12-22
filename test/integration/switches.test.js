@@ -221,8 +221,11 @@ describe('the Frost Protection and Vacation switches', () => {
       expect(plugin.log.error).toHaveBeenCalled();
     });
 
-    test('is taken after Homebridge stops, in order', async () => {
-      await start();
+    test.each([
+      { house: 'the house in frost', rooms: [FROST, FROST], sent: [`off ${FIRST}`, 'schedule house'] },
+      { house: 'no room in frost', rooms: [{}, {}], sent: [`off ${FIRST}`] }
+    ])('is taken after Homebridge stops, in order: $house', async ({ rooms, sent }) => {
+      await start(rooms);
       const held = warmup.hold('deviceOff');
       const off = plugin.mode(FIRST, OFF);
       await advance(0);
@@ -235,7 +238,7 @@ describe('the Frost Protection and Vacation switches', () => {
       await advance(LATER);
 
       await expect(Promise.all([off, frost])).resolves.toEqual(['success', 'success']);
-      expect(warmup.sent()).toEqual([`off ${FIRST}`, 'schedule house']);
+      expect(warmup.sent()).toEqual(sent);
       expect(readings()).toBe(before);
       expect(jest.getTimerCount()).toBe(0);
     });
@@ -300,6 +303,16 @@ describe('the Frost Protection and Vacation switches', () => {
 
       expect(warmup.sent()).toEqual([`schedule ${FIRST}`, 'frost house']);
       expect(warmup.room(FIRST).runMode).toBe('anti_frost');
+    });
+
+    test('a switch Warmup refuses is not taken as made: a temperature alone is held', async () => {
+      await start();
+      warmup.next('deviceFrost', { refuse: true });
+      await expect(plugin.flip('frost', true)).resolves.toBe(FAILED);
+
+      await expect(set(22)).resolves.toBe('success');
+
+      expect(warmup.sent()).toEqual(['frost house', `hold 22 ${FIRST}`]);
     });
   });
 
@@ -371,12 +384,116 @@ describe('the Frost Protection and Vacation switches', () => {
       expect(warmup.sent()).toEqual([]);
     });
 
-    test('with a room that reports no mode, it is sent', async () => {
+    test('with a location that lists no rooms: an error, and nothing sent', async () => {
+      await start([FROST, FROST]);
+      warmup.remove(FIRST);
+      warmup.remove(SECOND);
+
+      await expect(plugin.flip('frost', false)).resolves.toBe(FAILED);
+
+      expect(warmup.sent()).toEqual([]);
+    });
+
+    test('a room with no mode, next to one with a mode, is no reason to send it', async () => {
       await start([{}, { runMode: null }]);
 
       await expect(plugin.flip('frost', false)).resolves.toBe('success');
 
+      expect(warmup.sent()).toEqual([]);
+    });
+
+    test('with no room reporting a mode, it is sent', async () => {
+      await start([{ runMode: null }, { runMode: null }]);
+
+      await expect(plugin.flip('frost', false)).resolves.toBe('success');
+
       expect(warmup.sent()).toEqual(['schedule house']);
+    });
+
+    // `anti_frost` comes from Warmup's schema and has not been seen on a real
+    // account, so these two cover its being right and its being wrong.
+    test('under a name the plugin does not know, is sent after an accepted on until another write', async () => {
+      await start();
+      await expect(plugin.flip('frost', true)).resolves.toBe('success');
+      // Before the read-back, Warmup reports the rooms under another name.
+      [FIRST, SECOND].forEach((id) => warmup.change(id, { runMode: 'frost_by_another_name' }));
+      await advance(60000);
+
+      await expect(plugin.flip('frost', false)).resolves.toBe('success');
+      expect(warmup.sent()).toEqual(['frost house', 'schedule house']);
+
+      await expect(set(22)).resolves.toBe('success');
+      await advance(LATER);
+      await expect(plugin.flip('frost', false)).resolves.toBe('success');
+
+      expect(warmup.sent()).toEqual(['frost house', 'schedule house', `hold 22 ${FIRST}`]);
+    });
+
+    test.each([
+      { on: 'accepted', behaviour: {}, told: 'success' },
+      { on: 'refused', behaviour: { refuse: true }, told: FAILED }
+    ])('under its own name, an on that was $on is no reason to send it later', async ({ behaviour, told }) => {
+      await start([{}]);
+      warmup.next('deviceFrost', behaviour);
+      await expect(plugin.flip('frost', true)).resolves.toBe(told);
+      await advance(60000);                             // read back, and past the 15 s
+      warmup.apply('deviceFixed', { rid: FIRST, temperature: 230 });    // held in the app
+
+      await expect(plugin.flip('frost', false)).resolves.toBe('success');
+
+      expect(warmup.sent()).toEqual(['frost house']);
+      expect(warmup.room(FIRST).runMode).toBe('fixed');
+    });
+
+    test.each([
+      { shown: 'only at startup', room: FROST, arrange: async () => {} },
+      {
+        shown: 'only to a decision',
+        room: {},
+        arrange: async () => {
+          warmup.apply('deviceFrost', {});              // turned on in the app
+          await set(22);
+          warmup.apply('deviceProgram', {});            // and off, before a read-back
+        }
+      }
+    ])('a name shown $shown counts as seen', async ({ room, arrange }) => {
+      await start([room]);
+      await arrange();
+      await plugin.flip('frost', true);
+      warmup.apply('deviceProgram', {});                // ended in the app before the read-back
+      await advance(LATER);
+
+      await expect(plugin.flip('frost', false)).resolves.toBe('success');
+
+      expect(warmup.sent()).toEqual(['frost house']);
+    });
+
+    test('after a change that failed, the rooms are read 1.5 s later and not before', async () => {
+      await start([FROST, FROST]);
+      warmup.next('deviceProgram', { refuse: true });
+      await expect(plugin.mode(FIRST, AUTO)).resolves.toBe(FAILED);
+      const before = readings();
+
+      const off = plugin.flip('frost', false);
+      await advance(1499);
+      expect(readings()).toBe(before);
+      await advance(1);
+
+      expect(readings()).toBe(before + 1);
+      await expect(off).resolves.toBe('success');
+      expect(warmup.sent()).toEqual([`schedule ${FIRST}`, 'schedule house']);
+    });
+
+    test('a change under 15 s old counts over a reading that does not show it yet', async () => {
+      await start([FROST, {}]);
+      warmup.next('deviceProgram', { showAfter: 10000 });
+      await expect(plugin.mode(FIRST, AUTO)).resolves.toBe('success');
+
+      const off = plugin.flip('frost', false);
+      await advance(2000);
+
+      await expect(off).resolves.toBe('success');
+      expect(warmup.sent()).toEqual([`schedule ${FIRST}`]);
     });
 
     test('a hold seen while looking is remembered for the next Heat', async () => {
@@ -412,6 +529,21 @@ describe('the Frost Protection and Vacation switches', () => {
       await advance(5000);
 
       expect(tileOf('frost')).toBe(true);
+    });
+
+    test('a poll requested before a switch and answered after it is not shown on the rooms', async () => {
+      await start();
+      await advance(59000);
+      warmup.apply('deviceFixed', { rid: FIRST, temperature: 230 });    // just before the poll
+      warmup.next('query', { answerAfter: 5000 });
+      await advance(1000);
+      await expect(plugin.flip('frost', true)).resolves.toBe('success');
+
+      await advance(1000);
+      warmup.next('query', { drop: true });             // the read-back says nothing
+      await advance(5000);
+
+      expect(plugin.thermostat(FIRST, Characteristic.TargetHeatingCoolingState).value).toBe(AUTO);
     });
 
     test('it is read back twice, as a change to a room is', async () => {

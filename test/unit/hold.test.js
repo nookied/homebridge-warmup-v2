@@ -125,8 +125,12 @@ describe('the minimum temperature in an Off room', () => {
     expect(decide('heat', [210, 50], room('off', { chosenTemp: 220 }))).toEqual(hold(210));
   });
 
-  test.each(['schedule', 'override', 'fixed'])('in %s mode is a choice like any other', (runMode) => {
+  test.each([
+    { runMode: 'schedule', withHeat: hold(200) },
+    { runMode: 'override', withHeat: hold(200) },
+    { runMode: 'fixed', withHeat: NOTHING }
+  ])('in $runMode mode, is held on its own and dropped with Heat', ({ runMode, withHeat }) => {
     expect(decide(null, [50], room(runMode))).toEqual(hold(50));
-    expect(decide('heat', [50], room(runMode))).toEqual(hold(50));
+    expect(decide('heat', [50], room(runMode))).toEqual(withHeat);
   });
 });

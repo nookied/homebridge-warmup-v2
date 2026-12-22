@@ -28,7 +28,8 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
     hold.
   - **The room's minimum, usually 5 °C, is never what Heat holds**, whether it
     arrives with Heat, was chosen for the room before, or comes from an override
-    or the comfort temperature.
+    or the comfort temperature. Nor is anything below it that arrives with
+    Heat, which HomeKit can still send after a minimum is raised in Warmup.
   - The room query now also asks for the room's comfort temperature.
 - **The plugin asks Warmup what a room is doing before it acts on it:** before a
   temperature on its own or Heat without one in `permanent` mode, before Heat in
@@ -41,7 +42,10 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   for the changes to rooms already being sent, and later changes wait for it. In
   one request, such as a scene, the switch is sent first, and of two switches the
   one going off. With a switch going on, a room's Off in the same request is not
-  sent; Heat and Auto are.
+  sent; Heat and Auto are. Changes to one room go in order too: if Warmup is
+  not answering, an Off waits for the change before it, and Home can show an
+  error although the Off is still sent. In `timed` mode a temperature still
+  takes a room out of Frost Protection or Vacation, as in 3.x.
 - **A held temperature ends when Frost Protection is turned off**, as every room
   goes back to its schedule.
 - **Going back to 3.x does not release held rooms.** Set them to Auto first.
@@ -75,8 +79,11 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   now followed by the same two read-backs as a change to a room.
 - **Frost Protection off no longer puts every room on its schedule when no room
   is in Frost Protection.** It asks Warmup first, unless the plugin changed every
-  room itself in the last 15 seconds, and sends nothing if none is. If Warmup
-  cannot be read, Home shows an error.
+  room itself in the last 15 seconds, and sends nothing when Warmup reports no
+  room in it. If Warmup cannot be read, Home shows an error. The plugin
+  recognises Frost Protection by a name that has not been checked on a real
+  account. If its switch goes back to Off by itself while the house is in Frost
+  Protection, turn it off in the Warmup app.
 - **A change that seemed to fail no longer misleads the next one.** A change can
   fail and still have been made. The plugin went by what it had seen before, so
   Heat could send nothing and Home be told it was done. After a failure it now

@@ -191,7 +191,7 @@ In `permanent` mode **Heat** holds the first of these that exists:
 3. the last temperature chosen for the room — asked for from HomeKit, sent to it while it was Off, or seen held in the Warmup app;
 4. the room's comfort temperature in Warmup.
 
-The room's minimum, usually 5 °C, never counts as any of these: it is what an Off tile shows, so a scene saved while a tile showed Off would otherwise hold it. Set on its own in a heated room, it is held like any other temperature.
+The room's minimum, usually 5 °C, never counts as any of these: it is what an Off tile shows, so a scene saved while a tile showed Off would otherwise hold it. A temperature below it, sent with Heat, does not count either: after a minimum is raised in Warmup, HomeKit can still send the old one. Set on its own in a heated room, the minimum is held like any other temperature.
 
 If none of them is inside the room's temperature range and above its minimum, Heat resumes the schedule and the log says why. The last chosen temperature is saved with Homebridge's accessory cache; after a crash, or if the cache is cleared, Heat may hold an older one or the comfort temperature.
 
@@ -236,13 +236,15 @@ At startup the plugin logs in to Warmup and reads your rooms. Until that has wor
 
 Both switches are for the whole house, not one room. A switch shows on when any room reports that mode.
 
-- **Frost Protection off is one command that returns the whole house to its schedule**, rooms that were held or Off included. A later Heat returns a room to the last temperature chosen for it. When no room is in Frost Protection, the plugin sends nothing.
+- **Frost Protection off is one command that returns the whole house to its schedule**, rooms that were held or Off included. A later Heat returns a room to the last temperature chosen for it. When Warmup reports no room in Frost Protection, the plugin sends nothing.
+- **The plugin recognises Frost Protection by a name that has not been checked on a real account.** If its switch goes back to Off by itself while the house is in Frost Protection, turn it off in the Warmup app.
 - **After Vacation Mode off, Warmup decides** what each room returns to.
-- To take one room out of either mode, choose **Heat** or **Auto** on it: the plugin sends that room a hold or its schedule. What Warmup does with that has not been checked on a real account.
+- To take one room out of either mode, choose **Heat** or **Auto** on it: the plugin sends that room a hold or its schedule. In `timed` mode a temperature also takes a room out of Frost Protection or Vacation. What Warmup does with any of these has not been checked on a real account.
 
 With other changes:
 
 - A switch waits for changes to rooms that are already being sent, and later changes wait for it. If Warmup is not answering, the switch goes out only after those requests have timed out, and the Home app can show **No Response** meanwhile.
+- Changes to one room go in order too: if Warmup is not answering, an Off waits for the change before it, and the Home app can show an error although the Off is still sent.
 - When a scene reaches the plugin as one request, the switch is sent first and then the rooms; of two switches, the one going off goes first. With a switch going **on**, a room set to Off in that scene is not sent, as the room is shown as Off already. A room set to Heat or Auto still gets it. Whether the Home app sends a scene as one request has not been checked on a real home.
 
 ### Off is per-room (since v3.0)

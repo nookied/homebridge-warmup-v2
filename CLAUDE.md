@@ -98,6 +98,7 @@ homebridge-warmup4ie-v2/
 │       │
 │       ├── hold.js                           Pure `permanent`-mode decision (no HAP types)
 │       │   ├── decide(mode, temperatures, room)
+│       │   ├── isAboveMinimum(temperature, room)  Whether one sent with Heat counts
 │       │   └── isInRange(temperature, room)
 │       ├── state.js                          Pure HeatingCoolingState and countdown derivers (no HAP types)
 │       │   ├── deriveCurrentHeatingState(room)
@@ -175,7 +176,7 @@ homebridge-warmup4ie-v2/
    - Live but not cached → `new api.platformAccessory(name, uuid)`; attach services; `api.registerPlatformAccessories(plugin, alias, [acc])`.
    - Cached but not live → `api.unregisterPlatformAccessories(plugin, alias, [acc])` + drop from Map.
 6. Polling: single `setInterval` at `refresh` seconds. Each tick: `await thermostats.getStatus()` (GraphQL fetch) → `rooms.forEach(updateAccessoryState)` looks up the accessory by UUID and pushes characteristics + refreshes `accessory.context.room`.
-7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setRoomFixed` in `permanent` mode / `setTargetTemperature` in `timed` mode). Writes to one room go one at a time (the changes asked in one synchronous step, which is how HomeKit delivers a request, join the queues together in `joinQueues`), and whatever depends on the room's state is decided when the write's turn comes: `roomNow` goes by the last mode write if Warmup accepted it under 15 s ago (`KEEP_HOLD_AFTER_WRITE_MS`), and otherwise by a reading from `readForDecision`, requested now, or up to `SHARED_READING_MS` (2 s) earlier for another room, and after a write not before `STALE_AFTER_WRITE_MS`. Only a temperature alone in `permanent` mode, Heat without a temperature to hold, and `timed` Heat need one. If it fails or lacks the room, nothing is sent. A write that fails or is answered `false` is recorded as unknown. A switch write (`enqueueSwitchWrite` → `writeSwitch`) takes a turn in every room's queue. Of one step's changes the switches go first, one going off before one going on, and a room's Off asked with a switch going on is skipped once Warmup has accepted the switch. It records the mode it left each room in (`modeAfter`: `anti_frost`, `schedule`, `holiday`, and unknown after Vacation off) and counts as a write to every room and to both switch tiles. Frost Protection off needs a reading too (`mayBeInFrost`), and sends nothing when no room is in frost. Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules two read-backs, `REFRESH_AFTER_WRITE_MS` (2 s) and `SECOND_REFRESH_AFTER_WRITE_MS` (15 s) later, through the same `readAndPush()` as the poll; a newer write restarts both. A reading of a room requested before its latest write settled, or less than `STALE_AFTER_WRITE_MS` (1.5 s) after, is ignored for that room (timed with `performance.now()`).
+7. On HomeKit writes, `.onSet(async)` closures (bound at attach time) call into the lib (`setRoomAuto` / `setRoomOff` / `setRoomFixed` in `permanent` mode / `setTargetTemperature` in `timed` mode). Writes to one room go one at a time (the changes asked in one synchronous step, which is how HomeKit delivers a request, join the queues together in `joinQueues`), and whatever depends on the room's state is decided when the write's turn comes: `roomNow` goes by the last mode write if Warmup accepted it under 15 s ago (`KEEP_HOLD_AFTER_WRITE_MS`), and otherwise by a reading from `readForDecision`, requested now, or up to `SHARED_READING_MS` (2 s) earlier for another room, and after a write not before `STALE_AFTER_WRITE_MS`. Only a temperature alone in `permanent` mode, Heat without a temperature to hold, and `timed` Heat need one. If it fails or lacks the room, nothing is sent. A write that fails or is answered `false` is recorded as unknown. A switch write (`enqueueSwitchWrite` → `writeSwitch`) takes a turn in every room's queue. Of one step's changes the switches go first, one going off before one going on, and a room's Off asked with a switch going on is skipped once Warmup has accepted the switch. It records the mode it left each room in (`modeAfter`: `anti_frost`, `schedule`, `holiday`, and unknown after Vacation off) and counts as a write to every room and to both switch tiles. Frost Protection off needs a reading too (`mayBeInFrost`; while stopping, the last reading shown stands in for it), a write under 15 s old counting over it. It is sent if a room is in `anti_frost`, if no room has a mode, or if no reading since the start has shown `anti_frost` (`noteReading`) and the plugin's last write to some room, however old, was an accepted Frost Protection on, in case Warmup has another name for it; otherwise nothing is sent. Errors are mapped to HAP status codes via `asHapStatusError` and re-thrown — HomeKit shows "Not Responding" with the appropriate reason. `handleTargetTemperatureSet` is debounced 300 ms trailing-edge to coalesce slider drags. Each settled write also schedules two read-backs, `REFRESH_AFTER_WRITE_MS` (2 s) and `SECOND_REFRESH_AFTER_WRITE_MS` (15 s) later, through the same `readAndPush()` as the poll; a newer write restarts both. A reading of a room requested before its latest write settled, or less than `STALE_AFTER_WRITE_MS` (1.5 s) after, is ignored for that room (timed with `performance.now()`).
 8. Token expiry (HTTP 401, REST code 100/102/103, GraphQL "token"/"auth"/"unauthorized"/"forbidden" message) triggers one re-auth + retry per request via `_authenticatedGraphQL`.
 9. Shutdown: `api.on('shutdown', ...)` calls `platform.shutdown()` which clears a waiting start, the poll interval and any unsent temperatures with their timers (avoids zombie callbacks firing after Homebridge has stopped). The write queues stay: what is in them is still sent, in order, and nothing is read for it.
 
@@ -299,7 +300,8 @@ behaviour). It changes behaviour for existing users, hence a major.
 - **Chosen temperature:** the first of a temperature sent with Heat, the
   temperature of a running override, the last one chosen for the room, and
   Warmup's `comfortTemp`. All but the first count only inside the room's range,
-  and the room's minimum counts in none of them. With none, Heat resumes the
+  and the room's minimum counts in none of them; one sent with Heat counts only
+  above it (`isAboveMinimum`). With none, Heat resumes the
   schedule and logs a warning.
 - **Kept temperature:** `accessory.context.chosenTemp`, in tenths. Set when a
   hold is sent, whether or not Warmup confirms it, by a temperature sent alone to
@@ -319,7 +321,12 @@ goes by what the room is doing now.
 
 **Switches, in both modes:** each is one request for the whole house, taken in
 turn with the changes to rooms (see "How it runs", point 7). Frost Protection off
-ends every hold, so it is sent only when some room may be in frost.
+ends every hold, so it is sent only when some room may be in frost. A room with
+no mode, next to rooms that have one, is no reason to send it. `anti_frost` is a
+name from Warmup's schema, not seen on a real account: until a reading shows it,
+an accepted Frost Protection on that is still the last write to a room counts
+too. That is not saved, so it is lost at a restart, and does nothing for frost
+turned on in the app.
 
 **Not planned:** restoring holds after Frost Protection or Vacation (decision 30). **Not built:** "until next
 heating period".

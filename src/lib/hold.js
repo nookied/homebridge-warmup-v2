@@ -28,6 +28,13 @@ function isInRange(temperature, room) {
     && temperature >= room.minTemp && temperature <= room.maxTemp;
 }
 
+// Whether a temperature sent with Heat counts. At or below the room's minimum it
+// was not chosen: an Off tile shows the minimum, and after a minimum is raised in
+// Warmup, HomeKit can still send the old one.
+function isAboveMinimum(temperature, room) {
+  return !(temperature <= room.minTemp);
+}
+
 // `mode` is 'off', 'heat', 'auto', or null for a temperature on its own.
 // `temperatures` are those asked for with it, oldest first.
 // `room` is { runMode, minTemp, maxTemp, overrideTemp, comfortTemp, chosenTemp },
@@ -43,9 +50,12 @@ function decide(mode, temperatures, room) {
 
   const state = roomState(room.runMode);
   // An Off room shows its minimum only because the plugin raises Warmup's 0 to
-  // it, so that number coming back was not chosen by anyone.
+  // it, so that number coming back was not chosen by anyone. With Heat it counts
+  // in no room, as a scene saved while a tile showed Off sends both.
   const asked = temperatures
-    .filter((temperature) => !(state === 'off' && temperature === room.minTemp))
+    .filter((temperature) => (mode === 'heat'
+      ? isAboveMinimum(temperature, room)
+      : !(state === 'off' && temperature === room.minTemp)))
     .at(-1);
 
   if (mode !== 'heat') {
@@ -65,4 +75,4 @@ function decide(mode, temperatures, room) {
     : { write: 'hold', temperature: chosen };
 }
 
-module.exports = { decide, isInRange };
+module.exports = { decide, isAboveMinimum, isInRange };

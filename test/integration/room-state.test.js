@@ -160,6 +160,37 @@ describe('a change to a room', () => {
       expect(warmup.sent()).toEqual([`hold 20 ${FIRST}`]);
     });
 
+    test.each(ORDERS)('Heat sent with 5° after the minimum was raised to 7° (%s) holds the chosen one', async (order) => {
+      await start();
+      await set(22);
+      await plugin.mode(FIRST, OFF);
+      warmup.change(FIRST, { minTemp: 70 });
+      await advance(60000);                             // a poll shows the new minimum
+
+      const results = Promise.all(both(order, HEAT, 5));
+      await settle();
+
+      await expect(results).resolves.toEqual(['success', 'success']);
+      expect(warmup.sent()).toEqual([`hold 22 ${FIRST}`, `off ${FIRST}`, `hold 22 ${FIRST}`]);
+    });
+
+    test.each([
+      { name: 'the minimum', minTemp: 50 },
+      { name: 'a minimum raised since', minTemp: 70 }
+    ])('Heat with only $name leaves a hold made in the app since the last poll', async ({ minTemp }) => {
+      await start();
+      warmup.change(FIRST, { minTemp });
+      await advance(60000);
+      warmup.apply('deviceFixed', { rid: FIRST, temperature: 230 });
+
+      const results = Promise.all(both('mode first', HEAT, 5));
+      await settle();
+
+      await expect(results).resolves.toEqual(['success', 'success']);
+      expect(warmup.sent()).toEqual([]);
+      expect(warmup.room(FIRST)).toMatchObject({ runMode: 'fixed', targetTemp: 230 });
+    });
+
     test('the minimum set alone is held, and is not what a later Heat holds', async () => {
       await start();
       await set(22);
