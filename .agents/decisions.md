@@ -16,3 +16,5 @@ Decisions that shape the project, newest last. Neutral wording; the owner's own 
 | 10 | 2026-12-22 | 4.0: what does Heat hold when no temperature has been chosen? (asked in the CTO session, relayed by it) | The room's Warmup comfort temperature. A temperature the owner chose comes first |
 | 11 | 2026-12-22 | Does decision 6 also cover a room under Frost Protection or Vacation? (asked in the CTO session, relayed by it) | Yes, the same as Off: a temperature on its own leaves the room as it is, and is used at the next Heat. Heat or Auto still takes that room out, as an explicit choice |
 | 12 | 2026-12-22 | Does Astra's first read here carry a planted fault, as the roster asks of a model's first reads? | No, not this one: Astra is a proven reviewer. The rule stands otherwise |
+| 13 | 2026-12-22 | Who builds and reads from here on? | Claude models only, for now, to carry on through the roadmap. A fresh Claude session that did not build the work takes over Astra's reads; Fable is not included |
+| 14 | 2026-12-22 | May the overseer commit each reviewed piece as it goes? | Yes, locally on `research`. Pushes, merges and releases still wait for the owner's word |

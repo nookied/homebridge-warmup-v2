@@ -62,9 +62,9 @@ A project may hold a seat that routes to several models. Its level is set by its
 | Who reads hard-to-undo work a Claude model built | Astra, plus the lead engineer's security read (Astra's where Opus built the code) |
 | What counts as a small piece | **Proposed:** nothing on the hard-to-undo list, no change under `src/`, no dependency change: documentation, comments, added tests, maintainer scripts that only read |
 | What the overseer may build itself | **Proposed:** records, documentation, and a correction under ten lines, named in the commit. A correction on the hard-to-undo list still gets a reader |
-| Who pushes, releases, merges | **Proposed:** the overseer commits reviewed work; every push waits for the owner's word, since a push here is publication; a release (version tag) and a pull request merge each need the owner's word for that one |
+| Who pushes, releases, merges | The overseer commits reviewed work ([decision 14](decisions.md)). **Proposed:** every push waits for the owner's word, since a push here is publication; a release (version tag) and a pull request merge each need the owner's word for that one |
 | Lanes | No database here, so build rows are app rows: Sonnet first, then Astra. Neon only when a row names it |
-| Stand-ins | Builder: Sonnet, then Astra, then Neon. Reader: if Astra's allowance is spent, the read waits for the owner's word |
+| Stand-ins | Builder: Sonnet, then Astra, then Neon. Reader: if Astra's allowance is spent, the read waits for the owner's word. For now ([decision 13](decisions.md)) every seat is a Claude model, and a fresh Claude session that did not build the work reads it |
 | Research | Sonnet researches; the overseer re-opens the sources before a decision leans on them |
 | CTO seat | **Proposed:** reads on request only; writes no design documents |
 | Standing reads | The lead engineer's security read of a hard-to-undo push |

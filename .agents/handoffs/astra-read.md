@@ -40,3 +40,21 @@ All five required regressions failed before and pass now. The unaffected room an
 **Off misses an unsent temperature queued behind another write.** `src/index.js:770–775,802–807,885–893` removes the debounce entry as soon as the temperature joins the write queue. Off only checks the debounce entry. I held Auto open, requested 21 °C, advanced 350 ms, requested Off and released Auto. The client sent 21 °C before Off. With Off set to time out, the temperature caller succeeded and Off rejected. This can leave an override heating the room if Off fails. Keep queued temperatures cancellable until their cloud call starts; verify that an intervening Off suppresses the call and supplies its result to every waiting caller on both success and failure.
 
 Both same-request orders and the rejected-Off cases failed before and pass now. Read-back already passed with row A, as did Heat/Auto and cross-room isolation. The lead's security review and row G's real Home scene check remain outstanding.
+
+# Re-read of `dc8bc42`
+
+On Node 26.15.0, `npm ci`, `npm run lint`, `npm test` (216 passed) and `npm run smoke` passed. Skipped the three live tests, account probes and real-host checks. I replayed the ten added tests with the parent revision's `src/index.js` in memory: nine failed before the fix; cross-room isolation already passed.
+
+## Row 7 — Accepted
+
+Both findings are resolved. A stale omission now preserves the accessory until a fresh read confirms removal. Shutdown can still reject the waiting temperature with `-70402` and prevent the call. A late discovery callback leaves the accessory cache untouched and polling stopped. Row G still needs to verify the two-second delay on hardware.
+
+## Row 8 — Blocked
+
+The original queue finding is resolved. Off withdraws temperatures queued behind Auto, and callers share Off's success or failure. Shutdown also rejects queued temperatures before dispatch.
+
+**A deferred temperature can still be sent after a later Off or shutdown.** At `src/index.js:854–860`, `setTemperatureAfterOff` yields before recording the temperature. If Auto cancels the first Off window, the continuation starts a debounce without checking what happened since Auto. Until then neither `takeUnsentTemperatures` nor `shutdown()` can see it.
+
+I reproduced this with the platform test doubles in memory. After a successful Off, advance 100 ms, then invoke 22 °C, Auto and Off synchronously in that order. After 650 ms all three callers had succeeded and the client had sent 22 °C after the final Off, which can turn heating back on. Replacing the final Off with `shutdown()` still sent 22 °C; replacing it with 23 °C sent only the older 22 °C. These cases require the final action before the microtask resumes. Whether Apple Home delivers this sequence is unverified.
+
+Track the pending temperature from entry so a later Off can supply its result, shutdown can reject it, and a newer temperature wins. Cover all three sequences while preserving the existing temperature-first Auto/Heat cases. The lead's security review and row G's Home scene check remain outstanding.
