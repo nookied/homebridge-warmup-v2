@@ -1269,6 +1269,17 @@ Hard to undo (item 3, for point 1). `src/index.js`, `src/lib/hold.js`, their tes
 2. **The minimum sent with Heat is dropped in `decide()`,** not in `sendHeat`. What is sent, and when the room is read, stays the same.
 3. **README and CHANGELOG:** in `timed` mode a temperature also takes a room out of Frost Protection or Vacation. Wherever they describe Frost Protection off, they match point 1.
 
+**The name `anti_frost` has never been seen on a real account.** It comes from Warmup's schema. If a room under Frost Protection reports something else, turning it off from HomeKit sends nothing once the plugin's own write is 15 s old. The switch's tile, the thermostat's tile and "a temperature alone leaves the room Off" would be wrong too. So a real reading settles this, before the correction is built:
+
+| What the rooms report under Frost Protection | What changes |
+|---|---|
+| `anti_frost` | Nothing beyond the points here |
+| Another name | That name is used wherever `anti_frost` is now: `src/index.js`, `hold.js` and `state.js`. Point 1 stays |
+| Nothing that sets them apart | Back to the lead: the switch then needs another signal |
+| Not checked before 4.0 | Point 4 |
+
+4. **Only if it is not checked:** Frost Protection off is also sent when the plugin's last switch write turned it on, or may have, and no reading since the start has shown `anti_frost`. If the name is right, a reading soon shows it and this never applies. It is lost at a restart, and it does not mend the tiles. The README then says that turning it off may need the Warmup app.
+
 **Tests.** Only two existing ones change: "with a room that reports no mode, it is sent" becomes two (one such room among others: not sent; every room: sent), and the case in `hold.test.js` that holds 50 when it is sent with Heat. One is new: Frost Protection on is **refused**, the room is still on its schedule, and a temperature alone is then held. Show that it fails when a failed switch is recorded as accepted; today's test uses a switch that took effect, so it passes either way.
 
 **Read by** the session that reads the pass, then the lead: the diff only.
