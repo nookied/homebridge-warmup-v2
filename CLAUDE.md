@@ -281,7 +281,7 @@ Manual temperature changes go through `setTargetTemperature` → GraphQL `device
     "password": "...",                  // my.warmup.com / MyHeating password
     "refresh": 60,                      // optional; polling interval, seconds (default 60, min 30, max 600)
     "duration": 60,                     // optional; override duration, minutes (default 60, min 5, max 1440)
-    "disableChildLock": false,          // optional; hide per-thermostat Lock tile (Element model doesn't honour the mutation)
+    "disableChildLock": false,          // optional; hide per-thermostat Lock tile (unwanted, or the thermostat ignores the lock command)
     "disableVacationSwitch": false,     // optional; hide location-wide Vacation Mode switch
     "disableFrostSwitch": false,        // optional; hide location-wide Frost Protection switch
     "disableAirSensor": false,          // optional; hide standalone air-temp sensor tile (air reading still on Thermostat.CurrentTemperature)
