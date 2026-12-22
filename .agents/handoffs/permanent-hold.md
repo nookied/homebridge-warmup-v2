@@ -15,7 +15,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, [the sorting](#leads-sorting-of-the-read-of-the-pass) of the fresh session's read and [the correction's brief](#leads-brief-of-the-passs-correction), and [my read of it](#leads-read-of-the-passs-correction)
 - [Lead's sorting](#leads-sorting-of-the-read-of-the-countdown-and-the-correction) of the read of the countdown and the correction, [the last correction's brief](#leads-brief-of-the-last-correction) and [my read of it](#leads-read-of-the-last-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
-- [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-24) and [the correction's brief](#leads-brief-of-queue-row-24s-correction)
+- [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-24) [the correction's brief](#leads-brief-of-queue-row-24s-correction) and [my read of it](#leads-read-of-queue-row-24s-correction)
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
@@ -1554,6 +1554,22 @@ These pass on the old code, so each is shown to fail with its guard taken out: a
 The test "the room query asks for it under parameters" then sets the option. No other existing test changes.
 
 **Read by** the session that reads row 24: the diff only. I read the query and point 4.
+
+# Lead's read of queue row 24's correction
+
+Read of the query and point 4 in `471f640`, built by Sonnet: **accepted, nothing to change.** The rest of the diff is for the session that read row 24.
+
+- **The query.** With the setting off it is, character for character, the one of `54ee635`. With it on it differs only by `brightnessStdby`. Over a start and two polls in the simulated house, no reading asked for the field with the setting off, and every one did with it on.
+- **Point 4.** Fourteen sequences of requests, among them Off, then a brightness, in one request and in two: each sent one write per wait, and all but the case below ended on what was asked last.
+- **Tests.** 814 passed, 5 skipped; lint and smoke green. Five guards taken out one at a time, all noticed.
+
+| The builder's points | Ruling |
+|---|---|
+| 1. The README adds "unless a room is added or removed" | Right. The sentence in my brief was wrong without it |
+| 2. 40 %, then Off, then On, as three requests inside the wait, sends the last level known and not 40 %. The same for Off with 40 %, then On | Accepted. The light is on, as asked last, and the tile shows the real level at the next reading. It takes three requests within a fraction of a second, or two with a brightness sent along with Off. Sent more slowly, On gives 40 % |
+| 3. "0 % sends 0" and the query with the setting on passed on the old code | Right. Both are held now |
+
+**Not verified:** the query with the field in full against the live API, and anything on a thermostat.
 
 ---
 
