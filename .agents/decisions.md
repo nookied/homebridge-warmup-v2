@@ -28,3 +28,4 @@ Decisions that shape the project, newest last. Neutral wording; the owner's own 
 | 22 | 2026-12-22 | Should the plugin show a second location on the same account? | No: skipped. It stays the first location only |
 | 23 | 2026-12-22 | One release per feature step, or one large one? | One: 4.0, holding everything planned as 3.13.4, 4.0, 4.1 and 4.2. It replaces "after 4.0" in decision 21. Whether 3.13.3 still goes out on its own is not yet answered |
 | 24 | 2026-12-22 | Does 3.13.3, the built child-lock fix, still go out on its own? | No: held for 4.0. It replaces decision 18 |
+| 25 | 2026-12-22 | Which brightness does the HomeKit tile control? | Standby: one tile per thermostat. Warmup exposes no night brightness |
