@@ -62,7 +62,7 @@ From the introspected schema. "Accepted by the schema" is not "works" (working r
 | Standby brightness, 0–10 | Yes, untested |
 | Background (`light`, `dark`, `pure_black`, `user_uploaded`) | Yes, untested |
 | Home screen style | Yes, untested |
-| Night brightness | Not found, although the 6iE and Element have it on the device |
+| Night brightness | No. Not in the schema, and the live API listed only the two brightness fields above on 2026-12-22 (`tools/probe-screen.js`), although the 6iE and Element have it on the device |
 | Contrast | No such field |
 
 - The mutation says `brightnessStandby`; the readable field is `brightnessStdby`.
