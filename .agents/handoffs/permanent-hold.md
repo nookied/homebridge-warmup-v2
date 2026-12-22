@@ -2,9 +2,10 @@
 
 Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../CLAUDE.md#planned-40-permanent-hold-agreed-2026-12-22-not-built-yet) and the [research](../../docs/research/permanent-hold.md). Read at `39b3a65`.
 
-- [Lead's plan](#leads-plan): rows, questions for the owner, what the hardware probe decides
+- [Lead's plan](#leads-plan): rows, the owner's answers, what the hardware probe decides
 - [Lead's brief of row A](#leads-brief-of-row-a): refresh after a write
 - [Lead's brief of row B](#leads-brief-of-row-b): Off wins
+- [The CTO's read](#the-ctos-read) and [the overseer's check](#overseers-check-of-the-ctos-read), with the owner's answers
 
 ---
 
@@ -16,17 +17,21 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 |---|---|---|---|---|
 | A | Refresh the tile after a write, and never show a reading older than that write | Not small | — | Below |
 | B | Off wins over a temperature sent with it | Hard to undo (list items 3, 4) | A | Below |
-| C | `holdMode`, the `deviceFixed` call, and the new meaning of temperature, Heat and Auto | Hard to undo (3, 4); hard (c: client, handlers and config change together) | B, the hardware probe (queue row 1), questions 2, 3 and 4 | After those |
-| D | What Frost Protection and Vacation do to held rooms | Hard to undo (3, 4) | C, question 1, and the [frost and vacation check](#frost-and-vacation-check) if a hold is to survive | After those |
+| C | `holdMode`, the `deviceFixed` call, and the new meaning of temperature, Heat and Auto | Hard to undo (3, 4); hard (c: client, handlers and config change together) | B, the hardware probe with its write test, question 3 | After those |
+| D | Frost Protection and Vacation: a switch tap triggers row A's refresh, and the README says that holds end with Frost Protection | Not small | C, whose record of the last mode sent it has to reset | After C |
 | E | Child-lock query: add the sub-selection the schema asks for | Hard to undo (4) | The hardware probe. Drop the row if the shipped query is accepted | After that |
 | F | Release text: CHANGELOG entry, QA checklist, roadmap | Small | D | The overseer's |
-| G | QA checklist on a real Homebridge host, then the lead's security read, then the release | Gate | F | — |
+| G | QA checklist on a real Homebridge host, then the lead's security read of the whole push, then the release | Gate | F | — |
+
+Status and order are in [the queue](../queue.md).
 
 One writer at a time: A to D all change `src/index.js`, so they run in that order. E can go anywhere after the probe.
 
 A and B change nothing about how long a temperature lasts. They fix faults that 3.13.2 has today and do not depend on the hardware result. They ship with 4.0, not as a 3.x patch ([decision 4](../decisions.md)).
 
-## Questions for the owner
+## The owner's answers
+
+Three of the four questions are settled. Question 3 waits for the probe. The options stay here because the reads below refer to them.
 
 "Today" in questions 2 and 4 was run offline against the real handlers with a stub client. In questions 1 and 3 it is read from the code. Nothing here was tried on a thermostat.
 
@@ -36,15 +41,15 @@ Today, turning Frost Protection off puts every room on its schedule, including r
 
 | Option | After Frost Protection is turned off |
 |---|---|
-| 1a | As today. Every hold is lost, and the README says so |
-| **1b (pick)** | Held rooms return to their hold. All other rooms go to their schedule, as today |
+| **1a (decided for 4.0)** | As today. Every hold is lost, and the README says so |
+| 1b | Held rooms return to their hold. All other rooms go to their schedule, as today |
 | 1c | Every room returns to what it was before, including Off. This also changes what happens to rooms that were Off, and the plugin has to remember them itself |
 
-**Why 1b:** a hold described as lasting "until Auto or Off" should not end because of a third switch. 1c is a wider change than the hold needs.
+**Decided:** 1a in 4.0 ([decision 5](../decisions.md)). 1b becomes its own piece after 4.0, once the [frost and vacation check](#frost-and-vacation-check) has shown what Warmup does.
 
 **Vacation, what the code tells us:** turning it off sends `cancelHoliday` with only the location. The plugin names no room and sends nothing else, so Warmup alone decides what each room returns to.
 **What it cannot tell us:** whether a held room comes back held. The schema says only "Cancel holiday on location and all devices". A holiday can also end in the Warmup app or by its end date, without the plugin.
-The pick is to apply the same answer to both switches, once the check below shows what Warmup does.
+In 4.0 the plugin sends nothing after `cancelHoliday`, and the README says that Warmup decides what a held room returns to.
 
 ### 2. A room is Off and a temperature arrives on its own. What happens?
 
@@ -53,11 +58,13 @@ Today the room heats for `duration` minutes. The same happens in a room under Fr
 | Option | Result |
 |---|---|
 | 2a | The room is held at that temperature until someone changes it |
-| **2b (pick)** | The room stays Off. The temperature is remembered and used when Heat is next chosen |
+| **2b (decided)** | The room stays Off. The temperature is remembered and used when Heat is next chosen |
 | 2c | The room heats for `duration` minutes, as today, even in permanent mode |
 
-**Why 2b:** if Off and a temperature reach the plugin as two separate requests, it cannot tell them from two separate wishes. Under 2a, a scene meant to switch heating off could then leave it on for good. Under 2b the order and the gap stop mattering.
-**Cost of 2b:** an automation that only sets a temperature no longer heats a room that is Off; it must also set Heat. The number on the tile may also jump back, because Warmup still reports the old one.
+**Decided:** 2b ([decision 6](../decisions.md)).
+
+**Why:** if Off and a temperature reach the plugin as two separate requests, it cannot tell them from two separate wishes. Under 2a, a scene meant to switch heating off could then leave it on for good. Under 2b neither the order nor the gap can make the room heat.
+**Cost:** an automation that only sets a temperature no longer heats a room that is Off; it must also set Heat. The README has to say so. The number on the tile may also jump back, because Warmup still reports the old one.
 
 ### 3. What does Heat do before a temperature was ever chosen?
 
@@ -65,11 +72,19 @@ Today Heat resumes the schedule, so the tile returns to Auto.
 
 | Option | Result |
 |---|---|
-| **3a (pick)** | Hold the manual temperature Warmup already stores for the room (`fixedTemp`). If it is missing or out of range, resume the schedule and log why |
+| **3a (pick)** | Hold the manual temperature Warmup already stores for the room (`fixedTemp`) |
 | 3b | Hold a set value, for example 21 °C |
 | 3c | Resume the schedule, as today |
 
-**Why 3a:** it is the room's own value, not one we invent. Home Assistant's integration does the same: its Heat asks for fixed mode without naming a temperature. The probe prints the stored value for every room, so the owner can see the numbers before choosing.
+**Open.** The owner decides once the probe has printed `fixedTemp` for every room.
+
+**Why 3a:** it is the room's own value, not one we invent. Home Assistant's integration does the same: its Heat asks for fixed mode without naming a temperature.
+
+**If rooms that were never held carry no usable `fixedTemp`,** 3a needs a fallback. The first version of this plan resumed the schedule there. That is withdrawn: it is today's fault again, in the rooms most likely to meet it (F6). The candidates:
+
+- **The temperature on the tile.** The CTO's pick. On a schedule this can be the setback, which decision 1 rules out for Heat, so the owner would be changing that part of the decision.
+- **A set value,** as in 3b.
+- **Warmup's stored comfort temperature** (`comfortTemp`), if the probe shows a sensible one. Nobody has observed it yet.
 
 ### 4. Auto and a temperature arrive together. Which one counts?
 
@@ -77,37 +92,50 @@ The agreed design covers Off with a temperature and Heat with a temperature, but
 
 | Option | Result in permanent mode |
 |---|---|
-| **4a (pick)** | Auto counts and the temperature is ignored |
+| **4a (decided)** | Auto counts and the temperature is ignored |
 | 4b | The temperature is held and the tile shows Heat |
 
-**Why 4a:** a hold ends with Auto, so a request that says Auto should not start one. Under 4b, a scene that sends both could never return a room to its schedule.
+**Decided:** 4a ([decision 7](../decisions.md)).
+
+**Why:** a hold ends with Auto, so a request that says Auto should not start one. Under 4b, a scene that sends both could never return a room to its schedule.
+
+This covers the two arriving together. If Apple Home sends them as separate requests, the temperature alone would start a hold. Row G has to record which it does.
 
 ## How decision 1 is read
 
-For the overseer to confirm or correct; each is a consequence of the decision, not a new choice.
+Confirmed by the overseer. The third is also the owner's ([decision 8](../decisions.md)).
 
-- **`timed` is 3.x unchanged**, including Heat resuming the schedule, and a temperature change in a `fixed` room becoming a timed one. The one exception is row B: Off wins in both modes.
+- **`timed` is 3.x unchanged**, including Heat resuming the schedule, and a temperature change in a `fixed` room becoming a timed one. The one exception is row B: Off wins in both modes. So the answers to questions 2, 3 and 4 describe permanent mode.
 - **Heat in a room already held** sends nothing, as today.
 - **Heat in a room on a timed override**, for example a boost started in the Warmup app, holds the override's temperature. Someone chose it, and it is what the tile shows.
-- **An unknown `holdMode` value** is treated as `permanent`, with a warning in the log.
+- **`holdMode` is matched without regard to case or surrounding spaces,** so "Timed" means `timed` (F11). Any other unknown value is treated as `permanent`, with a warning in the log.
 
 ## Row C, planned
 
-One decision, made in one place from three inputs: the mode asked for, the temperature asked for, and what the room is doing. It is a pure function beside `src/lib/state.js`, so the whole table can be tested without HomeKit. The table with the picks filled in, permanent mode:
+One decision, made in one place from three inputs: the mode asked for, the temperature asked for, and what the room is doing. It is a pure function beside `src/lib/state.js`, so the whole table can be tested without HomeKit. The table in permanent mode:
 
 | Asked for | Room on schedule or override | Room held | Room Off, frost or vacation |
 |---|---|---|---|
 | Temperature | Hold it | Hold it | Stay Off, remember it (2b) |
-| Heat | Hold the last chosen temperature | Nothing | Hold the last chosen temperature |
+| Heat | Hold the chosen temperature | Nothing | Hold the chosen temperature |
 | Heat and temperature | Hold it | Hold it | Hold it |
 | Auto, with or without a temperature | Schedule (4a) | Schedule | Schedule |
 | Off, with or without a temperature | Off | Off | Off |
 
-"Last chosen" is the newest of: a temperature set in HomeKit, the temperature of a running override, and Warmup's stored `fixedTemp`. The probe should show whether a hold updates `fixedTemp`. If it does, the last choice survives a restart without the plugin storing it, except for a temperature remembered under 2b.
+**The chosen temperature** is the first of these that exists (F5). It cannot be "the newest", because Warmup stores no time with `fixedTemp`.
+
+1. A temperature in the same request.
+2. The temperature of a running override.
+3. A temperature remembered while the room was Off (2b).
+4. Warmup's stored `fixedTemp`, subject to question 3.
+
+A remembered temperature is kept in memory only, so a restart loses it. It is dropped as soon as the room leaves Off by any route, so that a later Heat cannot bring back an old wish.
 
 Each row of the table is at most one write. Points the brief will settle:
 
-- **Room state.** The last poll can be up to `refresh` seconds old, so the function must use the last mode the plugin successfully sent when that is newer.
+- **Room state.** The last poll can be up to `refresh` seconds old, so the function must use the last mode the plugin successfully sent when that is newer. This needs its own test (F8): in 3.13.2, Heat tapped soon after a temperature change still sees the old schedule, resumes it, and cancels the change.
+- **Room id.** A missing room id turns a room's write into one for the whole house, because the id is optional in the schema and an undefined value is dropped from the request (F4). The new `deviceFixed` document declares `$rid: Int!`. The three existing documents stay as they are in this row.
+- **Off with a temperature.** Together, the temperature is dropped (row B). Apart, it is remembered (2b). A scene may only be repeating the number on the tile, which can be the setback, and a later Heat would then hold it. The brief has to say which numbers are worth remembering.
 - **Countdown.** `RemainingDuration` comes straight from `overrideDur`. It must read 0 for a held room, whatever Warmup reports there.
 - **Same change:** `config.schema.json`, README and CLAUDE.md, because the setting and its description ship together.
 
@@ -126,15 +154,17 @@ Each row of the table is at most one write. Points the brief will settle:
 | Permanent hold: WORKS | Row C goes ahead on `deviceFixed` |
 | Permanent hold: REJECTED or NOT APPLIED | Row C stops. The known alternative is the older REST call Home Assistant uses, which needs its own design read |
 | `overrideMinutes` in the "after" line | Whether row C must zero the countdown itself |
-| `fixedTemp`, all rooms | Question 3, and whether "last chosen" needs storing |
+| `fixedTemp` and `comfortTemp`, all rooms | Question 3 and its fallback |
+| `fixed` in the "after" line | Whether a hold updates `fixedTemp`, which row C counts on for Heat after a restart |
+| Seconds until the change was read back (once the probe prints them) | Whether row A's 2 s is long enough |
 | Setback and schedule | The likely source of the 5 °C, and the later "until next heating period" option |
 | Lock query as shipped: REJECTED | Row E is a live fault, not tidying |
 
-**Suggestion before it is run:** the probe does not say how long Warmup took to show a change. Printing the seconds in its "after" line would tell row A whether its delay is long enough. That is a change of a few lines to a script that writes, so it needs a reader. If the probe has already been run, skip it: row G covers the same point.
+The read-only run can happen now. The write test waits for the probe change that requires the room id and times the read-back (F4, F10).
 
 ## Frost and vacation check
 
-Needed only if the answer to question 1 is 1b or 1c, and only after the probe reports that a hold works. Only the owner can run it: it changes the whole house, and rooms that are Off come back on their schedule at step 4.
+For the later piece that restores holds (option 1b). 4.0 does not wait for it. Only the owner can run it: it changes the whole house, and rooms that are Off come back on their schedule at step 4.
 
 Run `node tools/probe-hold.js` (read-only) at each step marked **read**, and keep the output.
 
@@ -145,11 +175,13 @@ Run `node tools/probe-hold.js` (read-only) at each step marked **read**, and kee
 5. Turn Vacation Mode on. **Read.**
 6. Turn it off. **Read.** Put the rooms back as wanted.
 
-What it shows: whether `roomMode` stays `fixed` and `fixedTemp` keeps its value underneath Off, frost and vacation. If both do, the plugin can restore holds from what Warmup reports, and rows C and D need no memory of their own.
+What it shows: whether `roomMode` stays `fixed` and `fixedTemp` keeps its value underneath Off, frost and vacation. If both do, the plugin can restore holds from what Warmup reports, and needs no memory of its own.
+
+**One more candidate:** the schema has a `turnOn` call for a single room, described only as "Turn room on". It may be Warmup's own way to leave Off or frost and return to what the room was (F3). If so, restoring a hold is one call per room. The probe cannot send it today, so testing it needs a reviewed addition to the script first.
 
 ## Not in this package
 
-"Until next heating period" and display brightness. The first is recorded as later work, the second as an open question; neither is needed for the hold.
+"Until next heating period" and display brightness. The first is recorded as later work, the second as an open question. Restoring holds after Frost Protection is later work too. None is needed for 4.0.
 
 ---
 
@@ -221,7 +253,7 @@ On models that ignore child lock, the lock tile now corrects itself within secon
 ## Evidence owed
 
 - The five tests failing before and passing after, and the gate.
-- **On a real host, at row G:** change a mode and a temperature, and watch the tile for ten seconds. If it flips back and then corrects itself, Warmup reports a change later than 2 s and the constant is too short.
+- **On a real host, at row G:** change a mode and a temperature, and watch the tile for ten seconds. If it flips back and then corrects itself, Warmup reports a change later than 2 s and the constant is too short. If the probe's write test has printed a time by then, compare the constant with it first.
 
 ---
 
@@ -253,7 +285,7 @@ A drop is logged at debug level.
 
 ## Not covered, on purpose
 
-A temperature that arrives more than 300 ms after Off still turns the room on. That is question 2 and is not decided. Do not extend the window to cover it, and do not add a test that fixes today's behaviour in place. Name it in the report as still open.
+A temperature that arrives more than 300 ms after Off still turns the room on. [Decision 6](../decisions.md) changes that in permanent mode, and row C builds it. Do not extend the window to cover it, and do not add a test that fixes today's behaviour in place.
 
 ## Guards already in the code
 
@@ -293,3 +325,58 @@ No setting and no action, in either hold mode. A scene that sends Off with a tem
 
 - The three tests failing before and passing after, and the gate.
 - **On a real host, at row G:** a Home scene that sets a room to Off, saved while the room shows a temperature. Record what the plugin received, from the debug log, and that the room stays off for a full `refresh` after it. This also answers what Apple Home sends, which the research could not establish.
+
+---
+
+# The CTO's read
+
+Asked for by the owner. Read at `39b3a65`, plus the Lead's plan above as first filed. Filed as sent, except that a closing relay of the owner's words is left to the local log.
+
+**Verdict.** The design is sound and the Lead's plan has the right shape (A, B, C in order; D conditional). Nothing blocks rows A and B. Before row C is briefed, three things should change (F4, F5, F6). Before the owner runs the probe, two small probe changes are worth making (F4, F10). On the questions it agrees with the Lead on 2, 3 and 4 and on both readings; on question 1 it differs on timing, not direction.
+
+**How this was checked.** Code read in full, nothing executed: `src/index.js`, `src/lib/warmup4ie.js`, `src/lib/state.js`, `tools/probe-hold.js`, the research notes. Schema re-opened at the pinned commit (`ce0e04c`, lines 2306–2470 and 935–985). No number here is a measurement.
+
+## Findings
+
+- **F1.** `deviceFixed` takes an optional temperature (schema 2443–2453: `temperature: Int`, where `deviceOverride` has `Int!`). "Fixed mode at the room's stored temperature" is therefore a valid call. Schema only.
+- **F2.** `RoomMode` is `undefined | program | fixed`. Off, frost and holiday exist only as `runMode`. Warmup has nowhere to keep "this room was Off" underneath frost, so option 1c needs the plugin's own memory. Option 1b can be read back only if `roomMode` stays `fixed` under `anti_frost`, which nobody has observed.
+- **F3.** The schema has `turnOn`, `turnOff`, `cancelOverride` and `setRoomMode`, none used by the plugin. `turnOn` may be Warmup's own "leave frost or Off and return to what the room was"; if so, 1b is one call. A candidate for the frost and vacation check.
+- **F4.** A missing room id widens a per-room write to the whole location: `src/lib/warmup4ie.js:113-115` and the probe's `M_FIXED` declare `$rid: Int`, an omitted `rid` is location-wide, and `JSON.stringify` drops an undefined variable. With `deviceFixed` that means every room held at one temperature. No path produces an undefined room id today. Declare `$rid: Int!` in the new document; changing the three existing documents is a wire change needing the live test at row G. The probe should send the document the plugin will ship.
+- **F5.** "Last chosen is the newest of three" cannot be computed: `fixedTemp` carries no time. Make it a precedence: a temperature in the same request, then a running override's, then one remembered under 2b, then `fixedTemp`.
+- **F6.** Option 3a's fallback ("resume the schedule") is the 3.13.2 fault again, for the rooms most likely to hit it: a room never in fixed mode is where `fixedTemp` is likeliest to be empty. Whether it bites depends on what the read-only probe prints.
+- **F7.** Off wins: confirmed by reading (Off is sent at once, a temperature waits 300 ms). The Lead's reproduction was not re-run.
+- **F8.** Heat's no-op test reads state up to `refresh` seconds old, so in 3.13.2 Heat tapped shortly after a temperature change cancels that override. "Last mode the plugin successfully sent" covers it; it deserves its own test in row C.
+- **F9.** The location switches write outside the per-room queue and outside row A's stale-reading guard. If question 1 is answered 1a, row D shrinks to documentation and nobody owns this: a switch tap should then also trigger row A's refresh.
+- **F10.** The probe does not time the read-back. Add it before the run, or row A's 2 s stays a guess until row G.
+- **F11.** An unknown `holdMode` falling to `permanent` means a mistyped "Timed" lands on the mode that never stops heating. Match trimmed and case-insensitive.
+
+## The questions
+
+1. **Frost Protection off and holds.** Pick 1a in 4.0, and 1b as its own row after the frost and vacation check: row D is the only row resting on behaviour nobody has observed, and 1a loses nothing against 3.13.2. Vacation: off sends `cancelHoliday` only; since Warmup keeps `roomMode` apart from `runMode`, a held room may well come back held, so the two switches may already differ. Not knowable without hardware. Under 1a, add no `deviceProgram` after `cancelHoliday`; document what the check shows.
+2. **A temperature alone on an Off room.** Pick 2b. Keep the remembered temperature in memory only; if showing it proves messy, fall back to "stays Off, temperature dropped", never 2a. State in the README that "set to 21" on an Off room no longer heats. Not checked: what Siri sends.
+3. **Heat before any temperature was chosen.** Pick 3a, decided after the probe's `fixedTemp` numbers (F6). If never-held rooms carry no usable value, the fallback is the owner's choice between the temperature on the tile (which can be the setback) and a configured value; the CTO would pick the tile's.
+4. **Auto with a temperature.** Pick 4a. If the two arrive as separate requests, the temperature alone starts a hold; row G's scene evidence shows whether Apple Home splits them.
+
+**Readings.** Heat on a timed override becomes a permanent hold: agreed. `timed` is 3.x unchanged: agreed, but CLAUDE.md's list of faults to fix should say "in permanent mode".
+
+**Not checked.** Nothing was run. The probe's restore logic and its test were not reviewed. The HAP-NodeJS claims in the briefs were not opened. The openHAB and Home Assistant sources were not re-opened. Nothing on hardware. Display settings were outside this read.
+
+---
+
+# Overseer's check of the CTO's read
+
+| Finding | Result |
+|---|---|
+| F1, F2, F3 | Held: re-opened the schema at the pinned commit. F3: the mutations exist; what `turnOn` does is unobserved |
+| F4 | Held: `$rid: Int` at those lines and in the probe; `rid` is optional in the schema |
+| F5 | Held as reasoning. Take the precedence order |
+| F6 | Open until the probe prints `fixedTemp` |
+| F7, F8, F9 | Held by reading the handlers |
+| F10 | Held: the probe logs the "after" state without a time, and polls every 5 s |
+| F11 | Taken for row C |
+
+**Taken:** F4, F5, F8, F11 into row C; F9 into row D; F4 (probe side) and F10 as a probe row; `turnOn` into the frost and vacation check.
+
+**Owner's answers, 2026-12-22:** question 1: 1a in 4.0, 1b later after the check. Question 2: 2b. Question 4: 4a. Heat on a timed override makes a permanent hold. Question 3 waits for the probe.
+
+**Not covered by those answers:** whether decision 6 also applies to a room under Frost Protection or Vacation, which HomeKit shows as Off. The question as put named only a room that is Off. It goes to the owner with question 3; row C is not briefed before it is answered. Decisions 6 and 7 apply in `permanent` mode; `timed` stays 3.x.

@@ -253,9 +253,11 @@ often 5 °C (probably the Warmup *setback* temperature; unconfirmed).
 - Heat → hold the last user-chosen temperature, never the schedule's setback.
 - Auto → `deviceProgram`. Off → `deviceOff`, and Off beats a temperature sent with it.
 - Coalesce mode + temperature into one write, then refresh the tile.
+- Further answers (temperature on an Off room, Auto with a temperature, Frost,
+  boosts) are decisions 5 to 8 in `.agents/decisions.md`.
 - Later: "until next heating period", once the schedule format is confirmed.
 
-**3.x faults this must fix** (reproduced offline against the real handlers):
+**3.x faults this must fix** in `permanent` mode (reproduced offline against the real handlers; `timed` stays as 3.x, except that Off beats a temperature in both):
 Heat only resumes the schedule; a scene sending Off + a temperature sends
 `deviceOff` *then* `deviceOverride`, which can turn heating back on; changing
 the temperature of a `fixed` room downgrades it to a timed override.
