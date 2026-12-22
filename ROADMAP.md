@@ -29,7 +29,7 @@ Everything else is incremental polish on top of those three.
 
 ## Next: 4.0 — a temperature you set stays set
 
-**Not released, and the main change is not built yet.** The order of work and each item's status are in the [queue](.agents/queue.md); the design is in [CLAUDE.md](CLAUDE.md#planned-40-permanent-hold-agreed-2026-12-22-not-built-yet) and the plan in [the permanent-hold package](.agents/handoffs/permanent-hold.md). It is a major version because it changes what a HomeKit action does for existing users.
+**Not released. The main change is built and not yet tried on hardware.** The order of work and each item's status are in the [queue](.agents/queue.md); the design is in [CLAUDE.md](CLAUDE.md#planned-40-permanent-hold-agreed-2026-12-22-not-built-yet) and the plan in [the permanent-hold package](.agents/handoffs/permanent-hold.md). It is a major version because it changes what a HomeKit action does for existing users.
 
 A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviour. In `permanent`:
 
@@ -39,14 +39,14 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 - A temperature sent on its own to a room that is Off, or under Frost Protection or Vacation, leaves the room as it is and is used at the next Heat.
 - Turning Frost Protection off returns rooms to their schedule. Restoring holds is later work.
 
-**Already written and unreleased**, shipping with 4.0: Warmup is read back about two and fifteen seconds after a change; Off wins over a temperature sent with it.
+**Also written and unreleased**, shipping with 4.0: Warmup is read back about two and fifteen seconds after a change; Off wins over a temperature sent with it.
 
 | Step | Status (2026-12-22) |
 |---|---|
 | Read-only check on real hardware | Done |
 | Write test on one real room (`tools/probe-hold.js --write`) | Done: a hold works in Warmup; child lock found broken |
-| Build permanent hold | Being planned |
-| Child lock fix | Not built; which release it ships in is open |
+| Build permanent hold | Built; review and a check on real hardware to come |
+| Child lock fix | Built, for 3.13.3; a check on a real thermostat to come |
 | Frost and Vacation notes, release text, check on a real host | After the build |
 | A beta, then 4.0 | A beta is agreed; the release workflow can publish one, not yet tried |
 

@@ -1054,3 +1054,23 @@ On branch `fix-child-lock-3.13.3`, from `main`, commit `8a3b3d6`. By a fresh Cla
 - For the lead: whether the README should still name that model, and the two comments in `src/index.js` that do.
 - **Owed before the tag, on the owner's Homebridge host:** turn `disableChildLock` off, restart Homebridge, then lock and unlock and watch the panel. Watch too for the tile flipping back at the next poll.
 
+---
+
+# Read of row C, 2026-12-22
+
+Commit `fdc4bb2`, built by Sonnet. By a fresh Claude Opus session that did not build it: **accepted**, with one test added. The whole table matched over a real HAP-NodeJS server (2.4.0 and 0.11.2), with random interleavings against a model of the brief; nothing reached Warmup.
+
+**For the lead to sort:**
+
+1. **Fault, minor.** Room Off, 21 alone; within 300 ms one request brings Heat and the minimum. With Heat listed first it holds 21; with the temperature first, the comfort temperature, and the 21 is lost although its caller was told it succeeded. `handleTargetTemperatureSet` overwrites the waiting value before the minimum is filtered out (point 8).
+2. **Heat and the minimum as two separate requests** hold the minimum for good. Decision 19 rests on Apple Home sending both together (queue row 14, row G).
+3. **Until row D,** after the Frost switch a temperature alone can take the room out of frost (against decision 11), and Heat in a held room can do nothing. Recording the mode when Warmup accepts the switch would close it. Vacation shares the path.
+4. Heat straight after an Off that timed out but had landed sends nothing, as point 4 of the brief has it.
+5. A restart within seconds of changing one hold to another can keep the older temperature.
+6. A temperature sent to a room changed in the Warmup app since the last poll can be kept and then replaced by the app's hold.
+7. **A question decision 19 does not answer:** a room under Frost Protection may show a value other than the minimum, and a scene with Heat would hold it. What the tile shows there has not been observed.
+
+**The builder's interpretations to note:** a Heat that sends nothing now waits its turn and triggers the read-back; a reading's hold is taken from `targetTemp` and recorded in both modes; Heat then a temperature as two requests is two writes.
+
+**Owed:** a live test of `comfortTemp` in the query and of `deviceFixed` with an operation name; the row G hardware list; `QA_TESTS.md` still describes 3.x (row F).
+
