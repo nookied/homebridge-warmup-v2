@@ -679,6 +679,8 @@ Rests on decisions 1, 6, 7, 8, 10, 11 and 15. The table and the order of the cho
 
 ## Before the build starts
 
+**All three are met.** Row A2 is in; the wall showed the room's temperature ([write test](#write-test-2026-12-22)); and both readings are confirmed ([decisions 19 and 20](../decisions.md)).
+
 - **Row A2 is in.**
 - **The wall display.** The write test reported that the thermostat did not show the held 19 °C. Brightness changes from the same run did reach that screen, so it was receiving. The room was at 21 °C, and a display that shows the room's temperature would look just like that. If it showed anything that contradicts a hold, such as Off or the schedule, this row waits for another hardware test.
 - **Two readings of mine to confirm,** because both go a step beyond what was decided:
@@ -1041,4 +1043,14 @@ One room, on the Homebridge host, run by the overseer at the owner's word for th
 | Not put back | The stored last override temperature (now 0) and the stored fixed temperature |
 
 **For the plan:** `fixedTemp` outliving Off differs from what the [read-only run](#read-only-probe-2026-12-22) suggested. Row E is a live fault (queue row 18).
+
+---
+
+# Read of queue row 18, 2026-12-22
+
+On branch `fix-child-lock-3.13.3`, from `main`, commit `8a3b3d6`. By a fresh Claude Opus session that did not build it: **accepted**, with a mend of four CHANGELOG lines.
+
+- The 3.7.0 notes say the old query was checked live, and the 3.10.0 notes pass on a user report that one model accepts the command and does not lock. So the brief's "nobody can have seen that" is not established. The builder wrote only what is true today, and the CHANGELOG now repeats the report as unchecked.
+- For the lead: whether the README should still name that model, and the two comments in `src/index.js` that do.
+- **Owed before the tag, on the owner's Homebridge host:** turn `disableChildLock` off, restart Homebridge, then lock and unlock and watch the panel. Watch too for the tile flipping back at the next poll.
 
