@@ -46,7 +46,7 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 | Read-only check on real hardware | Done |
 | Write test on one real room (`tools/probe-hold.js --write`) | Done: a hold works in Warmup; child lock found broken |
 | Build permanent hold | Built; review and a check on real hardware to come |
-| Child lock fix | Built, for 3.13.3; a check on a real thermostat to come |
+| Child lock fix | Built; a lock and unlock seen on a real thermostat |
 | Frost and Vacation notes, release text, check on a real host | After the build |
 | A beta, then 4.0 | A beta is agreed; the release workflow can publish one, not yet tried |
 

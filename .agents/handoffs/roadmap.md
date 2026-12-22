@@ -2,7 +2,7 @@
 
 2026-12-22. The CTO seat's read, at the owner's word ([queue row 25](../queue.md)). The CTO read code and documents and ran nothing. **A proposal: none of it is decided** unless [decisions.md](../decisions.md) says so.
 
-**Owner, 2026-12-22 (decision 23): one release, 4.0, once everything planned up to 4.2 is ready.** The order of work below still holds; the separate 3.13.4, 4.1 and 4.2 releases do not. 3.13.3 is not yet settled.
+**Owner, 2026-12-22 (decision 23): one release, 4.0, once everything planned up to 4.2 is ready.** The order of work below still holds; the separate 3.13.4, 4.1 and 4.2 releases do not. 3.13.3 is held too (decision 24): the child-lock fix ships in 4.0.
 
 ## View
 
