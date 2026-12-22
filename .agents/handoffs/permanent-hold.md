@@ -704,3 +704,16 @@ By a fresh Claude Opus session that did not build them. Blocked twice (a restore
 **Known and accepted:** the script can still report a restore as done when three things coincide: Warmup takes about a minute to show changes, Ctrl-C comes before the script has seen that delay, and one of the restore's writes is lost (10 of about 17,000 simulated runs). Before the first "read back after" line, do not interrupt; after any interrupted run, check the room in the MyHeating app a few minutes later.
 
 **Not covered by a test:** the wait cap between restore steps, the later deadline for a second attempt, and an override that runs out just before it is sent.
+
+---
+
+# Read of queue row 13, 2026-12-22
+
+By a fresh Claude Opus session that did not build it: **accepted**, no faults, no mends. Publish commands were run with `--dry-run` only and without credentials; the two expressions and the release action were checked from their sources.
+
+**Still owed:** only the first beta tag proves the workflow on GitHub. After it, `beta` holds the beta, `latest` is unchanged and the release says "Pre-release".
+
+**Notes:** every version with a hyphen goes to `beta`, release candidates included. The `beta` channel stays on the last beta after the final release, which moves only `latest` (queue row 10).
+
+**Not verified:** the OIDC sign-in with `--tag`, a real upload, and the trusted-publisher settings on npmjs.com.
+
