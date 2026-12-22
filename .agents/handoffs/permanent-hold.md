@@ -12,7 +12,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's brief of row C](#leads-brief-of-row-c): the permanent hold
 - [Lead's read of row C](#leads-read-of-row-c) and [the sorting](#leads-sorting-of-the-read-of-row-c)
 - [Lead's sorting of queue rows 26 and 27](#leads-sorting-of-queue-rows-26-and-27), [four questions for the owner](#questions-for-the-owner) and [the brief of the pass](#leads-brief-of-queue-rows-21-22-26-and-27) (row D)
-- [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, [the sorting](#leads-sorting-of-the-read-of-the-pass) of the fresh session's read and [the correction's brief](#leads-brief-of-the-passs-correction)
+- [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, [the sorting](#leads-sorting-of-the-read-of-the-pass) of the fresh session's read and [the correction's brief](#leads-brief-of-the-passs-correction), and [my read of it](#leads-read-of-the-passs-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
@@ -977,7 +977,7 @@ CHANGELOG, README, `QA_TESTS.md`, CLAUDE.md. The roadmap and the queue are the o
 2. **Name and date.** The entry is headed `4.0.0-beta.0` for the first beta, dated the day it is tagged. Later betas add to it, and the final release renames it to `4.0.0`.
 3. **Say only what was seen.** The entry names what no thermostat has shown yet, from row G's list as it then stands. A sentence that row G later proves wrong is corrected before the final release.
 4. **README, a short paragraph on the beta,** which is removed again at the final release: install `homebridge-warmup4ie-v2@beta`, expect rough edges, report on GitHub. To go back: set held rooms to Auto, then install `@latest`. After 4.0.0 the `beta` name still points at the last beta, so testers move with `@latest`.
-5. **Check every 4.0 sentence** in README, `config.schema.json` and CLAUDE.md against the code as it is after C2, and list any that was wrong. A wrong one in the schema is reported, not changed here.
+5. **Use the wording on Frost Protection off** from my [read of the correction](#leads-read-of-the-passs-correction). Then **check every 4.0 sentence** in README, `config.schema.json` and CLAUDE.md against the code as it is after C2, and list any that was wrong. A wrong one in the schema is reported, not changed here.
 6. **No version number, tag or date is set in this row** beyond the heading. `npm version` does that, at the owner's word.
 
 **`QA_TESTS.md`**
@@ -1324,6 +1324,36 @@ Hard to undo (item 3, for point 1). `src/index.js`, `src/lib/hold.js`, their tes
 **Stop and report** if another test has to change, or if anything but Frost Protection off and the temperature sent with Heat would behave differently.
 
 **Read by** one fresh Claude session, together with the countdown, then the lead's security read of the correction's diff.
+
+
+# Lead's read of the pass's correction
+
+Security read of `94ffb7d`, built by Sonnet: **accepted.** Nothing has to change in the code before 4.0. The countdown (`0e5dc6d`) is not part of this read.
+
+**What I ran,** offline, on a scratch copy:
+
+- Lint, smoke and every test: 738 passed, 4 skipped. The random test ran on 4000 seeds (5001 to 9000) instead of its usual 1000: none flagged.
+- 17 sequences of my own: Frost Protection under its own name and under three others, in both hold modes, with rooms changed in between, with an off that fails, together with Vacation, and at a stop.
+- 13 guards of the correction taken out one at a time. A test noticed every one.
+
+**Item 3, commands for the whole house:** Frost Protection off is sent in the three cases of the brief and no other that I found. After a later hold it was not sent again, under any of the names. No new kind of request, and nothing new is saved.
+
+**One limit, left as it is.** If Warmup uses another name for frost **and** a Frost Protection off fails without being made, the fallback is used up: the next off sends nothing and is answered with success. It takes both, and the README already points to the Warmup app. Under the right name the next off is sent.
+
+**The builder's points**
+
+| Point | Ruling |
+|---|---|
+| 1. New test 2 cannot fail on the old code | Right, and my brief asked for the impossible. The old code never sent it there. Shown failing without its guards is enough |
+| 2. The README sentence on when nothing is sent is not true in two cases | Right, my wording was wrong. New wording below, for [row F](#leads-brief-of-row-f) |
+| 3. With an inverted range, a temperature below that "minimum" sent with Heat is dropped | Accepted. No such range has been seen, and Heat then resumes the schedule with a warning, as it does there without a temperature |
+| The two extra tests | Good: each covers a guard that nothing else would notice |
+
+**README,** in place of "When Warmup reports no room in Frost Protection, the plugin sends nothing.":
+
+> The plugin asks Warmup first, and sends nothing if no room is in Frost Protection. There are two exceptions. It still sends the command if Warmup reports no mode for any room. It also does so if the plugin turned Frost Protection on itself and has not seen Warmup report it since Homebridge started.
+
+**CHANGELOG,** in place of "and sends nothing when Warmup reports no room in it": "and normally sends nothing when Warmup reports no room in it (the README has the two exceptions)".
 
 ---
 
