@@ -20,3 +20,4 @@ Decisions that shape the project, newest last. Neutral wording; the owner's own 
 | 14 | 2026-12-22 | May the overseer commit each reviewed piece as it goes? | Yes, locally on `research`. Pushes, merges and releases still wait for the owner's word |
 | 15 | 2026-12-22 | A change is waiting behind a slow one when Homebridge stops. Is it still sent? | As today: Off, Heat, Auto and child lock are sent if the earlier change finishes in time; a waiting temperature is dropped. No code change. [Detail](handoffs/permanent-hold.md#the-owners-choice) |
 | 16 | 2026-12-22 | The beta channel's name, and the workflow change that goes with it | `beta`, and the change to `release.yml` is approved. Every tag push still needs its own go-ahead |
+| 17 | 2026-12-22 | Is the beta channel accepted as built? | Yes (`930cc1d`). This covers neither a push nor a tag; the first beta tag proves the workflow. [Read](handoffs/permanent-hold.md#read-of-queue-row-13-2026-12-22) |
