@@ -329,6 +329,7 @@ class Warmup4IE {
   // ---------------------------------------------------------------------------
 
   async setRoomAuto(roomId) {
+    requireRoomId(roomId);
     return this._authenticatedGraphQL(GQL_DEVICE_PROGRAM, { lid: this._locId, rid: roomId });
   }
 
@@ -336,10 +337,12 @@ class Warmup4IE {
   // workaround). Tapping Off on one HomeKit thermostat now affects only that
   // room, matching the Warmup mobile app's per-room Off button.
   async setRoomOff(roomId) {
+    requireRoomId(roomId);
     return this._authenticatedGraphQL(GQL_DEVICE_OFF, { lid: this._locId, rid: roomId });
   }
 
   async setTargetTemperature(roomId, value) {
+    requireRoomId(roomId);
     return this._authenticatedGraphQL(GQL_DEVICE_OVERRIDE, {
       lid: this._locId,
       rid: roomId,
@@ -349,12 +352,9 @@ class Warmup4IE {
   }
 
   // A permanent hold: the room stays at this temperature until someone changes
-  // it. JSON drops an undefined id and Warmup reads a missing one as every
-  // room, so nothing is sent without one.
+  // it.
   async setRoomFixed(roomId, value) {
-    if (!Number.isInteger(roomId)) {
-      throw new Error(`Warmup: no room id (${roomId}), so the hold was not sent`);
-    }
+    requireRoomId(roomId);
     return this._authenticatedGraphQL(GQL_DEVICE_FIXED, {
       lid: this._locId,
       rid: roomId,
@@ -391,6 +391,7 @@ class Warmup4IE {
   // Child lock — toggles `Thermostat4iE.parameters.lock` via deviceAdvanced.
   // True = locked (touch screen disabled), false = unlocked (normal).
   async setRoomChildLock(roomId, locked) {
+    requireRoomId(roomId);
     return this._authenticatedGraphQL(GQL_DEVICE_ADVANCED_LOCK, {
       lid: this._locId,
       rid: roomId,
@@ -513,6 +514,15 @@ function restErrorDetail(json) {
   if (prose) return prose;
   if (code != null) return `errorCode ${code}`;
   return JSON.stringify(status);
+}
+
+// Every per-room call names its room, with a positive whole number. JSON drops an
+// undefined id, and where a document declares `$rid: Int` a missing one means
+// every room, so nothing is sent without one.
+function requireRoomId(roomId) {
+  if (!Number.isInteger(roomId) || roomId <= 0) {
+    throw new Error(`Warmup: no room id (${roomId}), so nothing was sent`);
+  }
 }
 
 // Coerce a Warmup temperature field to a number of tenths of °C, or `null`

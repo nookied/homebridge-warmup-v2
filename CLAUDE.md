@@ -83,7 +83,9 @@ homebridge-warmup4ie-v2/
 │       │   ├── setRoomAuto(roomId)                    GraphQL deviceProgram(lid, rid)
 │       │   ├── setRoomOff(roomId)                     GraphQL deviceOff(lid, rid)  ← per-room hard off
 │       │   ├── setTargetTemperature(id, value)        GraphQL deviceOverride(lid, rid, temp×10, minutes)
-│       │   ├── setRoomFixed(roomId, value)            GraphQL deviceFixed(lid, rid, temp×10); refuses without a room id
+│       │   ├── setRoomFixed(roomId, value)            GraphQL deviceFixed(lid, rid, temp×10)
+│       │   ├── setRoomChildLock(roomId, locked)       GraphQL deviceAdvanced(lid, rid, lock)
+│       │   ├── requireRoomId(roomId)                  The five per-room calls above refuse without a positive whole-number id
 │       │   └── normalizeRoom(r)                       Flattens GraphQL Room+Thermostat4iE into platform shape
 │       │
 │       ├── hold.js                           Pure `permanent`-mode decision (no HAP types)
@@ -110,6 +112,8 @@ homebridge-warmup4ie-v2/
 │   │   └── vendored-fakegato.test.js         Vendored fakegato: factory loads, fs round-trip, no Drive
 │   ├── integration/
 │   │   ├── bootstrap.test.js                 REST login → GraphQL owned[] → callback
+│   │   ├── simulated-warmup.test.js          The simulated Warmup, driven through the real client
+│   │   ├── room-id.test.js                   No per-room call is sent without a room id
 │   │   ├── poll.test.js                      getStatus refreshes/replaces cache
 │   │   ├── error-recovery.test.js            Failed poll + 401 token-refresh sequence
 │   │   ├── platform-state.test.js            Missing config, failed bootstrap, multi-instance isolation
@@ -125,6 +129,7 @@ homebridge-warmup4ie-v2/
 │   │   ├── graphql.mutation.success.json
 │   │   └── graphql.error.json
 │   ├── helpers.js                            stubFetch, stubGraphQLClient, sequencedFetch, makeResponse, loadFixture
+│   ├── simulated-warmup.js                   Stateful stand-in for the Warmup cloud; only `fetch` is replaced
 │   └── hbConfig/                             Sandbox Homebridge config for `npm run watch`
 │
 ├── .github/workflows/
@@ -170,6 +175,8 @@ Two endpoints. REST is used **only** for login; GraphQL handles everything else.
 | Off | GraphQL `mutation deviceOff` | `lid`, `rid` | Per-room hard off (the v3 unlock) |
 | Override target temp | GraphQL `mutation deviceOverride` | `lid`, `rid`, `temperature: Int!` (×10), `minutes: Int!` (0–1440) | `timed` mode. No HH:MM `until` parsing, no UTC-vs-local concerns |
 | Permanent hold | GraphQL `mutation deviceFixed` | `lid: Int!`, `rid: Int!`, `temperature: Int!` (×10) | `permanent` mode. `rid` is declared required: without it Warmup would hold the whole location |
+
+Every per-room method (`setRoomAuto`, `setRoomOff`, `setTargetTemperature`, `setRoomFixed`, `setRoomChildLock`) refuses to send unless the room id is a positive whole number, through one check, `requireRoomId`. The documents for schedule, Off and override declare `$rid: Int`, which the schema lets a request leave out, meaning the whole location. The whole-location methods take no room id.
 
 Temperatures from the GraphQL API are integers in tenths of °C on `Room` (`195` = 19.5 °C); on `Thermostat4iE.airTemp/floor1Temp/floor2Temp` they are **strings** in tenths (`"195"`). `normalizeRoom` runs all of them through `tenths()`, which yields a **Number of tenths, or `null` when the field is absent**; `index.js` converts with `toCelsius()` (which maps `null` → `NaN`) and skips the HomeKit write when the result isn't finite, then multiplies by 10 on the way out.
 
@@ -529,6 +536,9 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/live/api.test.js` | Opt-in live API tests (gated by `WARMUP_LIVE_TEST=1`) |
 | `test/fixtures/*.json` | Sanitized API response samples (REST login + GraphQL owned/unpaired/error/mutation). **Keep `graphql.owned.json` in step with `GQL_OWNED_AND_ROOMS`** — it silently went three releases stale before v3.12.0, leaving the newer fields with no integration coverage. |
 | `test/helpers.js` | Shared test utilities (fetch stubbing, response builder, fixture loader) |
+| `test/simulated-warmup.js` | A stateful stand-in for the Warmup cloud, for tests that drive the real client with only `fetch` replaced. It can answer late, refuse, act without answering, show a change later, and be changed from outside. Where real behaviour has not been observed, its comments say what it assumes |
+| `test/integration/simulated-warmup.test.js` | Holds the simulated Warmup to what other tests rest on |
+| `test/integration/room-id.test.js` | Each per-room call with no usable room id sends nothing and rejects |
 | `tools/probe-fields.js` | Maintainer-only. Probes candidate GraphQL fields against a real account, one field group per query so a gateway rejection isolates itself. Produced the 2026-08-28 field survey. Excluded from the npm tarball. |
 | `docs/research/permanent-hold.md` | Research behind the 4.0 permanent hold and display settings. Excluded from the npm tarball. |
 | `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness, the lock query and an override running out on one room, then restores it. Excluded from the npm tarball. |

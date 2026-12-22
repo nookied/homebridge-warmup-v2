@@ -60,6 +60,11 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   This costs two extra requests to Warmup after a change and records two extra
   Eve history points. On models that ignore child lock, the lock tile now
   corrects itself within seconds instead of at the next poll.
+- **No command for one room is sent without a room id.** Off, Auto, a timed
+  override and the child lock would have gone out without one if the plugin had
+  none, and in Warmup's schema a request for the first three without a room id
+  is for every room in the location. All of them now refuse instead, as the
+  permanent hold already did. No way for the plugin to lose a room id is known.
 - **Off now wins over a temperature sent with it.** A scene that sends a room
   Off together with a temperature now turns the room off. Before, it turned the
   room off and then heated it at that temperature for `duration` minutes, so an
