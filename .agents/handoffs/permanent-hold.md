@@ -12,7 +12,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's brief of row C](#leads-brief-of-row-c): the permanent hold
 - [Lead's read of row C](#leads-read-of-row-c) and [the sorting](#leads-sorting-of-the-read-of-row-c)
 - [Lead's sorting of queue rows 26 and 27](#leads-sorting-of-queue-rows-26-and-27), [four questions for the owner](#questions-for-the-owner) and [the brief of the pass](#leads-brief-of-queue-rows-21-22-26-and-27) (row D)
-- [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, and [the correction's brief](#leads-brief-of-the-passs-correction)
+- [Lead's read of the pass](#leads-read-of-the-pass), with the builder's seven points, [the sorting](#leads-sorting-of-the-read-of-the-pass) of the fresh session's read and [the correction's brief](#leads-brief-of-the-passs-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
@@ -1254,35 +1254,76 @@ Security read of `4119a80..c6409fd` (`1b6f2d0`, `90d8af9`, `0f809a8`, `c6409fd`)
 | 1. A unit test still expects `decide()` to hold a minimum sent with Heat | The plugin behaves as briefed, and stopping at a test outside the table was right. But the rule now sits in two files. It moves into `decide()`, and that test changes: correction |
 | 2. `timed`: Heat with a temperature looks first | Right as built. My point 3 was wrong for `timed`: Heat sends no temperature there, so it always depends on the room. If the reading fails, the temperature is still sent |
 | 3. `not_set` counts as on schedule | Right as built. It is a mode Warmup reports, its tile does not show Off, and no room has been seen in it |
-| 4. Frost Protection off: a room no longer listed is ignored; no rooms is an error; a room without a mode, or stopping, sends it | Right, except the room without a mode. One such room would make every Frost Protection off end every hold in the house, which is the fault this was to fix. Run. My brief did not cover it: correction |
+| 4. Frost Protection off: a room no longer listed is ignored; no rooms is an error; a room without a mode, or stopping, sends it | Right, except the room without a mode. One such room would make every Frost Protection off end every hold in the house, which is the fault this was to fix. Run. My brief did not cover it: correction. Stopping I ruled right here, and changed after the [second read](#leads-sorting-of-the-read-of-the-pass) |
 | 5. A temperature still in its 300 ms wait goes after the switch | Right as built. In `permanent` mode it is then kept, and the room stays in frost. In `timed` mode it is sent and takes the room out of frost, as in 3.x. The README has to say so: correction |
 | 6. Child lock without a room id would be refused, not reach the house | Correct, and my sorting was wrong. Changed there. The check is still worth having |
 | 7. An account with no rooms is tried every 15 minutes at most, not at every poll | Right as built, and what point 21 asked for. The first room of a new account can take 15 minutes to appear, or a restart |
 
 **Run by the builder, not by me:** row C's table (60 cells) and 8 switch scenes over HTTP against HAP-NodeJS 2.4.0 and 0.11.2, all sent as briefed. The code before the last commit fails 5 of the 8 scenes. The script is not in the repository. The hardware list of the brief stays for row G, without the whole-house check.
 
+# Lead's sorting of the read of the pass
+
+A fresh Claude session read the pass and accepted it as built to the brief. All of what follows goes into one correction, with what my own read found.
+
+| Finding | Sorted as |
+|---|---|
+| 1. The name `anti_frost` has never been seen on a real account | Fault in my brief: [correction](#leads-brief-of-the-passs-correction), point 1. It is not checked before 4.0, so the plugin needs a second way to know |
+| 2. A room that reports no mode makes every Frost Protection off go out | Fault in my brief: point 1 |
+| 3. Frost Protection off waiting while Homebridge stops goes out without a look, and can end every hold | Fault in my brief: point 1. [Decision 15](../decisions.md) lists what is still sent at a stop, and the switches are not in it. The last reading is enough to decide on |
+| 4. Off waits behind a Heat whose reading hangs, 20 s or more | Not a fault: changes to one room go in order, Off waited for a slow Heat before the pass too, and the room ends Off. The README names such waits only for switches: point 3 |
+| 5. `not_set` counts as on schedule | As ruled above: right as built |
+| 6. A minimum raised in Warmup while running: Heat with the old minimum holds it, below the range | Taken, because point 2 changes that line anyway: Heat ignores anything at or below the minimum |
+| Five guards that no test notices when they are removed | All five in the correction. They are small, and four of them guard what a room is believed to be doing |
+
 # Lead's brief of the pass's correction
 
-Hard to undo (item 3, for point 1). `src/index.js`, `src/lib/hold.js`, their tests, README, CLAUDE.md, CHANGELOG.
+Hard to undo (item 3, for point 1). `src/index.js`, `src/lib/hold.js`, their tests, README, CLAUDE.md, CHANGELOG. On top of the countdown (`0e5dc6d`). I tried points 1 and 2 in a scratch copy; it was not kept.
 
-1. **Frost Protection off is sent when a room is known to be in frost, or when no room reports any mode.** A room without a mode next to rooms that report one is not a reason to send it. Stopping stays as built. The switch's tile already goes by the same rule: it shows on only when a room reports frost.
-2. **The minimum sent with Heat is dropped in `decide()`,** not in `sendHeat`. What is sent, and when the room is read, stays the same.
-3. **README and CHANGELOG:** in `timed` mode a temperature also takes a room out of Frost Protection or Vacation. Wherever they describe Frost Protection off, they match point 1.
+1. **When Frost Protection off is sent.** Each room's mode is the plugin's own write if that is under 15 s old, and otherwise what a new reading says. **While Homebridge stops, the last reading shown takes the place of a new one.** It is sent if any of these holds:
 
-**The name `anti_frost` has never been seen on a real account.** It comes from Warmup's schema. If a room under Frost Protection reports something else, turning it off from HomeKit sends nothing once the plugin's own write is 15 s old. The switch's tile, the thermostat's tile and "a temperature alone leaves the room Off" would be wrong too. So a real reading settles this, before the correction is built:
+   | | Sent when |
+   |---|---|
+   | a | A room is in `anti_frost` |
+   | b | No room has a mode |
+   | c | No reading since the start, of any kind, has shown `anti_frost`, and for some room the plugin's last write, however old, was an accepted Frost Protection on |
 
-| What the rooms report under Frost Protection | What changes |
+   Otherwise nothing is sent and the caller gets success, as now. A room without a mode, next to rooms that have one, is no reason to send it. A reading that fails or lists no rooms stays an error.
+
+   **Row c is for the case that Warmup uses another name.** That name comes from its schema only. If it is right, the read-back after 2 s shows it, and c no longer applies. If it is wrong, c lets "Frost Protection off" from a scene or an automation still work. It is lost at a restart, does nothing for frost turned on in the app, and does not mend the tiles. Save nothing for it.
+2. **A temperature sent with Heat that is at or below the room's minimum is dropped in `decide()`,** not in `sendHeat`. The check whether the room has to be read first uses the same comparison. A temperature on its own stays as it is.
+3. **README and CHANGELOG:**
+   - "When no room is in Frost Protection, the plugin sends nothing" becomes: when Warmup reports no room in it.
+   - The plugin recognises Frost Protection by a name that has not been checked on a real account. If its switch goes back to Off by itself while the house is in Frost Protection, turn it off in the Warmup app.
+   - In `timed` mode a temperature also takes a room out of Frost Protection or Vacation.
+   - Changes to one room go in order too: if Warmup is not answering, an Off waits for the change before it, and the Home app can show an error although the Off is still sent.
+
+   CLAUDE.md: "How it runs", point 7, and the paragraph on the switches.
+
+**Existing tests that change.** In the trial 5 of 726 failed, and only these may change:
+
+| Test | Allowed |
 |---|---|
-| `anti_frost` | Nothing beyond the points here |
-| Another name | That name is used wherever `anti_frost` is now: `src/index.js`, `hold.js` and `state.js`. Point 1 stays |
-| Nothing that sets them apart | Back to the lead: the switch then needs another signal |
-| Not checked before 4.0 | Point 4 |
+| "with a room that reports no mode, it is sent" | Becomes two: next to a room with a mode, not sent; every room without one, sent |
+| "is taken after Homebridge stops, in order" | Starts with the house in frost. A second one, with no room in frost: only the Off is sent |
+| "in … mode is a choice like any other", three | A minimum sent with Heat is dropped; on its own it is still held |
 
-4. **Only if it is not checked:** Frost Protection off is also sent when the plugin's last switch write turned it on, or may have, and no reading since the start has shown `anti_frost`. If the name is right, a reading soon shows it and this never applies. It is lost at a restart, and it does not mend the tiles. The README then says that turning it off may need the Warmup app.
+"With a reading that lists no room" stays, and test 8 below joins it.
 
-**Tests.** Only two existing ones change: "with a room that reports no mode, it is sent" becomes two (one such room among others: not sent; every room: sent), and the case in `hold.test.js` that holds 50 when it is sent with Heat. One is new: Frost Protection on is **refused**, the room is still on its schedule, and a temperature alone is then held. Show that it fails when a failed switch is recorded as accepted; today's test uses a switch that took effect, so it passes either way.
+**New tests,** 1 to 3 shown failing first, 4 to 8 shown failing with the guard they name taken out:
 
-**Read by** the session that reads the pass, then the lead: the diff only.
+1. The simulated Warmup reports another name for frost. On, a minute, off: sent. Then a hold, 20 s, and off again: not sent.
+2. The right name. On, read back, then a room held in the app: off is not sent. The same after an "on" that was refused.
+3. Heat with 5° after the minimum was raised to 7°: the chosen temperature is held.
+4. A poll requested before a switch and answered after it does not put the rooms' tiles back.
+5. Frost Protection off after a change that failed: read no sooner than 1.5 s later.
+6. Frost Protection off goes by a room's own change under 15 s old when the reading still shows the old mode.
+7. Heat with only the minimum, in a room held in the app since the last poll: the hold stays.
+8. Frost Protection off when the location is there but lists no rooms: an error, and nothing sent.
+9. Frost Protection on is refused, the room is on its schedule, and a temperature alone is held. It must fail when a failed switch is recorded as accepted.
+
+**Stop and report** if another test has to change, or if anything but Frost Protection off and the temperature sent with Heat would behave differently.
+
+**Read by** one fresh Claude session, together with the countdown, then the lead's security read of the correction's diff.
 
 ---
 
