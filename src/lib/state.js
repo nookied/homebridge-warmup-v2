@@ -1,8 +1,8 @@
 'use strict';
 
-// Pure mappings from Warmup `room` payloads to HAP HeatingCoolingState values.
-// Extracted so unit tests can exercise the truth table without spinning up
-// HAP-NodeJS. Numeric values are HAP characteristic values:
+// Pure mappings from Warmup `room` payloads to HAP HeatingCoolingState values,
+// and the time left on an override. Extracted so unit tests can exercise them
+// without spinning up HAP-NodeJS. Numeric values are HAP characteristic values:
 //   CurrentHeatingCoolingState: 0=OFF, 1=HEAT, 2=COOL  (we only emit 0 and 1)
 //   TargetHeatingCoolingState:  0=OFF, 1=HEAT, 2=COOL, 3=AUTO  (we only emit 0, 1, 3)
 //
@@ -47,4 +47,31 @@ function deriveTargetHeatingState(room) {
   }
 }
 
-module.exports = { deriveCurrentHeatingState, deriveTargetHeatingState };
+// The time left on an override. Warmup's `overrideDur` was not seen to count
+// down, so the plugin also counts from the start and takes the lesser of the
+// two. What it keeps about the running override:
+//
+//   startedAt    time of day the count began, in ms, so a restart can go on
+//   minutes      the override's length then
+//   reported     the minutes Warmup gave last
+//   temperature  the override temperature, in tenths of °C
+//
+// A new count starts when the minutes go up, when the temperature changes, or
+// after a reading that showed no override. Known limits: an override started in
+// the Warmup app counts from the first reading that shows it, and an identical
+// one started there again goes unnoticed unless one of those three is seen.
+function startCountdown(minutes, temperature, now) {
+  return { startedAt: now, minutes, reported: minutes, temperature };
+}
+
+// What to keep after a reading of the room, and the seconds left.
+function readCountdown(kept, room, now) {
+  if (room.runMode !== 'override') return { countdown: undefined, seconds: 0 };
+  const reported = room.overrideDur || 0;
+  const isNew = !kept || reported > kept.reported || room.overrideTemp !== kept.temperature;
+  const countdown = isNew ? startCountdown(reported, room.overrideTemp, now) : { ...kept, reported };
+  const counted = countdown.minutes * 60 - (now - countdown.startedAt) / 1000;
+  return { countdown, seconds: Math.max(0, Math.round(Math.min(reported * 60, counted))) };
+}
+
+module.exports = { deriveCurrentHeatingState, deriveTargetHeatingState, startCountdown, readCountdown };

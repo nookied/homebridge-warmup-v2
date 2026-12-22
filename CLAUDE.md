@@ -99,9 +99,11 @@ homebridge-warmup4ie-v2/
 │       ├── hold.js                           Pure `permanent`-mode decision (no HAP types)
 │       │   ├── decide(mode, temperatures, room)
 │       │   └── isInRange(temperature, room)
-│       ├── state.js                          Pure HeatingCoolingState derivers (no HAP types)
+│       ├── state.js                          Pure HeatingCoolingState and countdown derivers (no HAP types)
 │       │   ├── deriveCurrentHeatingState(room)
-│       │   └── deriveTargetHeatingState(room)
+│       │   ├── deriveTargetHeatingState(room)
+│       │   ├── startCountdown(minutes, temperature, now)
+│       │   └── readCountdown(kept, room, now)         Seconds left on an override
 │       ├── metadata.js                       Pure HomeKit metadata/energy derivers
 │       │   ├── deriveFirmwareRevision(room, fallback)
 │       │   └── deriveTotalConsumption(room)
@@ -113,7 +115,7 @@ homebridge-warmup4ie-v2/
 │   ├── unit/
 │   │   ├── _fetch.test.js                    Generic fetch + _rest + _graphql + _isTokenError
 │   │   ├── wire-format.test.js               GraphQL mutation+variables byte-for-byte
-│   │   ├── state-derivers.test.js            Truth tables for both derivers
+│   │   ├── state-derivers.test.js            Truth tables for both derivers, and the countdown
 │   │   ├── hold.test.js                      The whole `permanent`-mode table
 │   │   ├── firmware-and-energy.test.js       deriveFirmwareRevision + deriveTotalConsumption
 │   │   ├── eve-characteristic.test.js        Eve TotalConsumption characteristic definition
@@ -126,6 +128,7 @@ homebridge-warmup4ie-v2/
 │   │   ├── room-state.test.js                What a write is judged on, and what Heat holds
 │   │   ├── random.test.js                    Seeded random runs against the simulated Warmup
 │   │   ├── switches.test.js                  The Frost Protection and Vacation switches
+│   │   ├── countdown.test.js                 The time left on an override, as HomeKit is given it
 │   │   ├── poll.test.js                      getStatus refreshes/replaces cache
 │   │   ├── error-recovery.test.js            Failed poll + 401 token-refresh sequence
 │   │   ├── platform-state.test.js            Missing config, failed bootstrap, multi-instance isolation
@@ -342,7 +345,7 @@ result is finite** — an absent reading is skipped, not published as 0 °C.
 | `Thermostat.TargetHeatingCoolingState` | `deriveTargetHeatingState(room)` | `off/holiday/anti_frost → OFF`, `fixed/override → HEAT`, `schedule/gradual → AUTO`, default HEAT. `setProps({ validValues: [0, 1, 3] })` — no COOL. |
 | `Thermostat.StatusFault` | `deriveStatusFault(room)` | `GENERAL_FAULT` when any of `isFaultAir` / `isFaultFloor1` / `isFaultFloor2` is set. (v3.3) |
 | `Thermostat.StatusActive` | `deriveStatusActive(room)` | `false` when `hasThermostat === false` (no hardware paired) or `lastPoll > 20` minutes. Missing `lastPoll` errs toward `true`. (v3.4) |
-| `Thermostat.RemainingDuration` | `deriveRemainingDuration(room)` | `overrideDur × 60` seconds. Range widened to `MAX_DURATION_MINUTES × 60` (24 h) because HAP's default caps at 1 h. (v3.4) |
+| `Thermostat.RemainingDuration` | `readCountdown(context.countdown, room, now)` | Seconds left on an override, 0 in any other `runMode`: the lesser of `overrideDur` and the length at the start less the time since, as `overrideDur` was not seen to count down. The start is the first reading that shows the override, or the moment Warmup accepts one the plugin sent (`timed`). A new count starts when the minutes go up, when `overrideTemp` changes, or after a reading with no override. It is kept in `accessory.context.countdown` with the time of day, so a restart does not begin it again. Updated at each reading. Range widened to `MAX_DURATION_MINUTES × 60` (24 h) because HAP's default caps at 1 h. (v3.4, counting since 4.0) |
 | `Thermostat.<Eve TotalConsumption>` | `deriveTotalConsumption(room)` | Custom Eve characteristic, UUID `E863F10C-…`, from `room.total` (cumulative kWh). Returns `null` when unknown and the write is **skipped** — writing 0 would collapse Eve's cumulative graph. (v3.5) |
 | `TemperatureSensor.CurrentTemperature` | `toCelsius(secondaryReading(room))` | The reading the Thermostat is *not* showing: `room.secondaryTemp` when a second probe exists, else `room.airTemp`. Service named `<name> <secondaryReadingLabel(room)>` — "Floor" or "Air", from the device's own `secondaryLabel`. `minValue: -100, maxValue: 100`. Hidden by `disableAirSensor`. Skipped when absent. The service is **recreated** if the reading changes meaning, so a tile named "Air" can never report floor temperature. (v3.13) |
 | `LockMechanism.LockCurrentState` / `.LockTargetState` | `room.lock` | From `parameters.lock` (Int 0/1 on the wire, Boolean in our shape). Optimistic update on tap; the next poll reconciles. Hidden by `disableChildLock`. (v3.7) |
@@ -539,13 +542,13 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 |------|---------|
 | `src/index.js` | Homebridge platform + accessory class |
 | `src/lib/warmup4ie.js` | Warmup cloud API client (REST login, GraphQL everything else) |
-| `src/lib/state.js` | Pure HeatingCoolingState derivers (testable in isolation) |
+| `src/lib/state.js` | Pure HeatingCoolingState and countdown derivers (testable in isolation) |
 | `src/lib/hold.js` | Pure decision for `holdMode: "permanent"`: what a change from HomeKit sends |
 | `src/lib/metadata.js` | Pure firmware-revision and Eve total-consumption derivers |
 | `src/lib/hap-compat.js` | HAP-NodeJS Formats/Perms resolution with version-tolerant fallbacks |
 | `test/unit/_fetch.test.js` | Generic fetch + REST + GraphQL transport + token-error pattern |
 | `test/unit/wire-format.test.js` | GraphQL mutation + variables shape assertions |
-| `test/unit/state-derivers.test.js` | Truth tables for the two heating-state derivers |
+| `test/unit/state-derivers.test.js` | Truth tables for the two heating-state derivers, and the countdown |
 | `test/unit/hold.test.js` | The `permanent`-mode table, the order of the chosen temperature, and rooms with missing fields |
 | `test/unit/firmware-and-energy.test.js` | `deriveFirmwareRevision` + `deriveTotalConsumption` (incl. the null-vs-zero contract) |
 | `test/unit/eve-characteristic.test.js` | Eve `TotalConsumption` custom-characteristic definition |
@@ -565,6 +568,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/integration/room-state.test.js` | What a write is judged on (the last write or a reading), shared readings, readings that fail, what Heat holds, and stopping |
 | `test/integration/random.test.js` | 1000 random runs from fixed seeds; a run that breaks a rule is printed with its steps. `RANDOM_SEED=n` runs one alone |
 | `test/integration/switches.test.js` | The two switches: their order among room changes, what they leave the plugin believing, when Frost Protection off is sent, and the tiles around them |
+| `test/integration/countdown.test.js` | The countdown with the real client: overrides started in the app and in `timed` mode, refused writes, rooms not on an override, and a restart half way |
 | `tools/probe-fields.js` | Maintainer-only. Probes candidate GraphQL fields against a real account, one field group per query so a gateway rejection isolates itself. Produced the 2026-08-28 field survey. Excluded from the npm tarball. |
 | `docs/research/permanent-hold.md` | Research behind the 4.0 permanent hold and display settings. Excluded from the npm tarball. |
 | `tools/probe-hold.js` | Maintainer-only hardware check for 4.0. Read-only by default; `--write --room NAME` tests `deviceFixed`, brightness, the lock query and an override running out on one room, then restores it. Excluded from the npm tarball. |

@@ -117,6 +117,18 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
   automation that relied on that no longer heats the room. A temperature that
   arrives within 300 ms after Off is dropped too. With `holdMode: "timed"`, Heat
   or Auto with a temperature is unchanged.
+- **The time left on an override now counts down.** HomeKit was given Warmup's
+  `overrideDur` as it stood, and in a test of a two-minute override it still
+  read 2 after 1:49, so a one-hour override may have shown an hour until it
+  ended. The plugin now counts from the start too and shows whichever is less,
+  and 0 when no override is running. The count starts at the first reading that
+  shows the override, or, for one the plugin sends with `holdMode: "timed"`,
+  when Warmup accepts it. It moves at each reading, and a normal restart of
+  Homebridge does not begin it again. An override started in the Warmup app
+  counts from that first reading, so it can show up to one polling interval too
+  much, or more if Homebridge was not running when it started. If an identical
+  one is started there again, Warmup's number does not move and no reading
+  showed the gap between the two, the plugin cannot tell, and shows too little.
 
 
 ---

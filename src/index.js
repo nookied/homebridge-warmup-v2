@@ -27,7 +27,9 @@
 
 const debug = require('debug')('warmup4ie');
 const { Warmup4IE } = require('./lib/warmup4ie');
-const { deriveCurrentHeatingState, deriveTargetHeatingState } = require('./lib/state');
+const {
+  deriveCurrentHeatingState, deriveTargetHeatingState, startCountdown, readCountdown
+} = require('./lib/state');
 const { decide, isInRange } = require('./lib/hold');
 const { deriveFirmwareRevision, deriveTotalConsumption } = require('./lib/metadata');
 const { resolveFormats, resolvePerms } = require('./lib/hap-compat');
@@ -758,9 +760,12 @@ function pushRoomState(accessory, room) {
   thermo.getCharacteristic(Characteristic.StatusActive)
     .updateValue(deriveStatusActive(room));
   // RemainingDuration: how long an override has left, in seconds. HomeKit
-  // surfaces this as a countdown on the thermostat tile in some clients.
-  thermo.getCharacteristic(Characteristic.RemainingDuration)
-    .updateValue(deriveRemainingDuration(room));
+  // surfaces this as a countdown on the thermostat tile in some clients. The
+  // start of the count is kept with the tile, for the next reading and for the
+  // next start of Homebridge.
+  const { countdown, seconds } = readCountdown(accessory.context.countdown, room, Date.now());
+  accessory.context.countdown = countdown;
+  thermo.getCharacteristic(Characteristic.RemainingDuration).updateValue(seconds);
   // Eve.Energy.TotalConsumption: cumulative kWh from Warmup's `total` field.
   // `null` means "not reported this poll" — skip so the cumulative series
   // keeps its last value instead of dropping to the origin.
@@ -984,9 +989,16 @@ function sendSchedule(platform, accessory) {
     platform.thermostats.setRoomAuto(accessory.context.roomId));
 }
 
+// The count of an override sent from here begins when Warmup accepts it, not at
+// the first reading that shows it.
 function sendOverride(platform, accessory, celsius) {
-  return sendMode(platform, accessory, 'override', () =>
-    platform.thermostats.setTargetTemperature(accessory.context.roomId, celsius));
+  return sendMode(platform, accessory, 'override', async () => {
+    const answer = await platform.thermostats.setTargetTemperature(accessory.context.roomId, celsius);
+    if (!answeredFalse(answer)) {
+      accessory.context.countdown = startCountdown(platform.duration, toTenths(celsius), Date.now());
+    }
+    return answer;
+  });
 }
 
 function sendHold(platform, accessory, temperature, room) {
@@ -1758,12 +1770,6 @@ function deriveStatusActive(room) {
   if (room.hasThermostat === false) return false;
   if (typeof room.lastPoll !== 'number') return true;
   return room.lastPoll <= STALE_LAST_POLL_MIN;
-}
-
-// HAP RemainingDuration: seconds (uint32). Warmup's `overrideDur` is in
-// minutes; convert. Defaults to 0 when no override active.
-function deriveRemainingDuration(room) {
-  return Math.max(0, Math.round(((room.overrideDur || 0) * 60)));
 }
 
 function uuidForRoom(roomId) {

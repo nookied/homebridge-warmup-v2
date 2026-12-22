@@ -194,3 +194,54 @@ describe('secondary reading (M8)', () => {
     expect(r.secondaryTemp).toBeNull();
   });
 });
+
+// The time left on an override: the lesser of what Warmup says and what the
+// plugin has counted since the start.
+describe('countdown of an override', () => {
+  const { readCountdown } = require('../../src/lib/state');
+  const START = Date.parse('2026-01-01T12:00:00Z');
+  const override = (overrideDur, overrideTemp = 230) => ({ runMode: 'override', overrideDur, overrideTemp });
+
+  // Readings in turn, each [minutes after START, room]; the minutes left after each.
+  function minutesLeft(...readings) {
+    let countdown;
+    return readings.map(([after, room]) => {
+      const read = readCountdown(countdown, room, START + after * 60000);
+      countdown = read.countdown;
+      return read.seconds / 60;
+    });
+  }
+
+  test('60 minutes reported three times over ten minutes gives 60, 55 and 50', () => {
+    expect(minutesLeft([0, override(60)], [5, override(60)], [10, override(60)])).toEqual([60, 55, 50]);
+  });
+
+  test('never below 0', () => {
+    expect(minutesLeft([0, override(60)], [70, override(60)])).toEqual([60, 0]);
+  });
+
+  test('a source that does count down is not subtracted twice', () => {
+    expect(minutesLeft([0, override(60)], [5, override(55)], [10, override(50)])).toEqual([60, 55, 50]);
+  });
+
+  test.each([
+    { what: 'the minutes go up', next: override(61), then: 61 },
+    { what: 'the temperature changes', next: override(60, 240), then: 60 }
+  ])('a new override starts again when $what', ({ next, then }) => {
+    expect(minutesLeft([0, override(60)], [10, override(60)], [11, next])).toEqual([60, 50, then]);
+  });
+
+  test('a new override starts again when none ran in the reading before', () => {
+    expect(minutesLeft(
+      [0, override(60)], [10, { runMode: 'schedule', overrideDur: 0, overrideTemp: 0 }], [11, override(60)]
+    )).toEqual([60, 0, 60]);
+  });
+
+  test.each(['schedule', 'fixed', 'off', 'holiday', 'anti_frost', null])(
+    'runMode %s reads 0 and keeps no count, whatever minutes it carries',
+    (runMode) => {
+      expect(readCountdown(undefined, { runMode, overrideDur: 60, overrideTemp: 230 }, START))
+        .toEqual({ countdown: undefined, seconds: 0 });
+    }
+  );
+});
