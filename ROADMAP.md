@@ -39,7 +39,7 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 - A temperature sent on its own to a room that is Off, or under Frost Protection or Vacation, leaves the room as it is and is used at the next Heat.
 - Turning Frost Protection off returns rooms to their schedule. Restoring holds is later work.
 
-**Already written and unreleased**, shipping with 4.0: Warmup is read back about two seconds after a change; Off wins over a temperature sent with it.
+**Already written and unreleased**, shipping with 4.0: Warmup is read back about two and fifteen seconds after a change; Off wins over a temperature sent with it.
 
 | Step | Status (2026-12-22) |
 |---|---|

@@ -1375,8 +1375,10 @@ describe('warmup4ie dynamic platform', () => {
   // After a write the plugin reads Warmup back, and never shows a reading that
   // is older than the write.
   describe('refresh after a write', () => {
-    // Mirrors REFRESH_AFTER_WRITE_MS in src/index.js.
+    // Mirrors the constants of the same names in src/index.js.
     const REFRESH_AFTER_WRITE_MS = 2000;
+    const SECOND_REFRESH_AFTER_WRITE_MS = 15000;
+    const STALE_AFTER_WRITE_MS = 1500;
     const FIRST = 100001;
     const SECOND = 100002;
 
@@ -1644,6 +1646,133 @@ describe('warmup4ie dynamic platform', () => {
       expect(accessory.context.room).toBe(shown);
     });
 
+    // Warmup goes on reporting the old state for a moment after it accepts a
+    // change, and an old target temperature for longer.
+    describe('a reading just after a change', () => {
+      test.each([
+        { outcome: 'accepted', off: async () => {} },
+        { outcome: 'rejected', off: async () => { throw new Error('Warmup network error: timeout'); } }
+      ])('a poll requested 0.2 s after Off was $outcome changes nothing', async ({ outcome, off }) => {
+        const platform = await launched();
+        const accessory = accessoryFor(platform, FIRST);
+        const mode = modeOf(platform, FIRST);
+        const shown = accessory.context.room;
+        clients[0].setRoomOff.mockImplementation(off);
+        reports(FIRST);                       // still the old state, as a new object
+
+        await advance(platform.refresh * 1000 - 200);
+        await expect(mode._invokeSet(0).then(() => 'accepted', () => 'rejected')).resolves.toBe(outcome);
+        mode.updateValue.mockClear();
+        jest.setSystemTime(Date.now() + 60 * 60 * 1000);   // the wall clock is no guide
+        await advance(200);
+
+        expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+        expect(mode.updateValue).not.toHaveBeenCalled();
+        expect(accessory.context.room).toBe(shown);
+      });
+
+      test.each([
+        { since: STALE_AFTER_WRITE_MS - 1, result: 'is ignored', pushes: 0 },
+        { since: STALE_AFTER_WRITE_MS, result: 'is shown', pushes: 1 }
+      ])('a poll requested $since ms after a change $result', async ({ since, pushes }) => {
+        const platform = await launched();
+        const mode = modeOf(platform, FIRST);
+
+        await advance(platform.refresh * 1000 - since);
+        await mode._invokeSet(0);
+        mode.updateValue.mockClear();
+        await advance(since);
+
+        expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
+        expect(mode.updateValue).toHaveBeenCalledTimes(pushes);
+      });
+
+      test('after Auto on a held room, a second read-back brings the new temperature', async () => {
+        const platform = await launched();
+        const accessory = accessoryFor(platform, FIRST);
+        const setpoint = setpointOf(platform, FIRST);
+        accessory.context.room = room(FIRST, 'Held', { runMode: 'fixed', targetTemp: 230 });
+
+        // Warmup has the new mode at once, but still the held temperature.
+        reports(FIRST, { runMode: 'schedule', targetTemp: 230 });
+        await modeOf(platform, FIRST)._invokeSet(3);
+        await advance(REFRESH_AFTER_WRITE_MS);
+        expect(setpoint.updateValue).toHaveBeenLastCalledWith(23);
+
+        reports(FIRST, { runMode: 'schedule', targetTemp: 190 });
+        await advance(SECOND_REFRESH_AFTER_WRITE_MS - REFRESH_AFTER_WRITE_MS);
+
+        expect(clients[0].getStatus).toHaveBeenCalledTimes(2);   // no interval tick among them
+        expect(setpoint.updateValue).toHaveBeenLastCalledWith(19);
+        expect(accessory.context.room.targetTemp).toBe(190);
+      });
+
+      test('changes to two rooms close together cost one read at each delay', async () => {
+        const platform = await launched();
+        addSecondRoom(platform);
+
+        await modeOf(platform, FIRST)._invokeSet(0);
+        await advance(500);
+        await modeOf(platform, SECOND)._invokeSet(0);
+        await advance(SECOND_REFRESH_AFTER_WRITE_MS + 5000);
+
+        expect(clients[0].getStatus).toHaveBeenCalledTimes(2);
+      });
+
+      test('a change between the two read-backs restarts both', async () => {
+        const platform = await launched();
+        const reads = () => clients[0].getStatus.mock.calls.length;
+
+        await modeOf(platform, FIRST)._invokeSet(0);
+        await advance(REFRESH_AFTER_WRITE_MS);
+        expect(reads()).toBe(1);
+        await advance(3000);
+        await modeOf(platform, FIRST)._invokeSet(3);
+
+        await advance(REFRESH_AFTER_WRITE_MS - 1);
+        expect(reads()).toBe(1);
+        await advance(1);
+        expect(reads()).toBe(2);
+        // The first change's second read-back would have fallen due in here.
+        await advance(SECOND_REFRESH_AFTER_WRITE_MS - REFRESH_AFTER_WRITE_MS - 1);
+        expect(reads()).toBe(2);
+        await advance(1);
+        expect(reads()).toBe(3);
+      });
+
+      test.each([
+        { when: 'before both read-backs', wait: 0, reads: 0 },
+        { when: 'between the two', wait: REFRESH_AFTER_WRITE_MS, reads: 1 }
+      ])('shutdown $when leaves no read to come', async ({ wait, reads }) => {
+        const platform = await launched();
+        await modeOf(platform, FIRST)._invokeSet(0);
+        await advance(wait);
+
+        platform.shutdown();
+        expect(jest.getTimerCount()).toBe(0);
+        await advance(SECOND_REFRESH_AFTER_WRITE_MS * 2);
+        expect(clients[0].getStatus).toHaveBeenCalledTimes(reads);
+      });
+
+      test('in a reading taken just after a change, another room still updates', async () => {
+        const platform = await launched();
+        addSecondRoom(platform);
+        const first = modeOf(platform, FIRST);
+        const second = modeOf(platform, SECOND);
+
+        await advance(platform.refresh * 1000 - 200);
+        await first._invokeSet(0);
+        first.updateValue.mockClear();
+        second.updateValue.mockClear();
+        reports(SECOND, { runMode: 'fixed' });
+        await advance(200);
+
+        expect(second.updateValue).toHaveBeenCalledWith(1);
+        expect(accessoryFor(platform, SECOND).context.room.runMode).toBe('fixed');
+        expect(first.updateValue).not.toHaveBeenCalled();
+      });
+    });
+
     // A reading requested before a room's change cannot show that the room has
     // gone: a temperature may still be waiting for it.
     describe('a reading older than a change that leaves the room out', () => {
@@ -1755,22 +1884,17 @@ describe('warmup4ie dynamic platform', () => {
       test('a temperature that arrives just after Off is dropped and leaves nothing waiting', async () => {
         const platform = await launched();
         const setpoint = setpointOf(platform, FIRST);
-        await advance(platform.refresh * 1000 - SLIDER_DEBOUNCE_MS);
         await modeOf(platform, FIRST)._invokeSet(OFF);
         await advance(SLIDER_DEBOUNCE_MS - 1);
 
+        const timers = jest.getTimerCount();
         let answered = false;
         const late = setpoint._invokeSet(21).then((result) => { answered = true; return result; });
         await flush();
         expect(answered).toBe(true);                  // not after another 300 ms
-
-        // A poll falls due 1 ms later. A temperature still waiting would make
-        // the room ignore it.
-        reports(FIRST, { targetTemp: 190 });
-        setpoint.updateValue.mockClear();
-        await advance(1);
-        expect(clients[0].getStatus).toHaveBeenCalledTimes(1);
-        expect(setpoint.updateValue).toHaveBeenLastCalledWith(19);
+        // A temperature still waiting would have a timer and stay on record.
+        expect(jest.getTimerCount()).toBe(timers);
+        expect(platform._unsentTemperatures.size).toBe(0);
 
         await advance(SLIDER_DEBOUNCE_MS * 2);
         await expect(late).resolves.toBeUndefined();

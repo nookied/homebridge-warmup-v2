@@ -35,8 +35,14 @@ const { version: PLUGIN_VERSION, name: PLUGIN_NAME } = require('../package.json'
 const PLATFORM_NAME = 'warmup4ie';
 
 const SLIDER_DEBOUNCE_MS = 300;
-// How long after a write settles before Warmup is read back.
+// How long after a write settles before Warmup is read back, and then read once
+// more: an old target temperature can outlast the first read.
 const REFRESH_AFTER_WRITE_MS = 2000;
+const SECOND_REFRESH_AFTER_WRITE_MS = 15000;
+// Warmup can report the old state for a moment after it accepts a write, so a
+// reading of the room requested sooner than this is not shown. Must stay shorter
+// than REFRESH_AFTER_WRITE_MS, or the first read-back would not count.
+const STALE_AFTER_WRITE_MS = 1500;
 const DEFAULT_REFRESH_SECONDS = 60;
 const MIN_REFRESH_SECONDS = 30;
 const MAX_REFRESH_SECONDS = 600;
@@ -200,10 +206,8 @@ function warmup4iePlatform(log, config = {}, api) {
   // room can be in flight simultaneously and land out of order.
   this._writeChains = new Map();
   // Map<UUID, {pending, settledAt}> — per-room writes, so that a reading older
-  // than one of them is never shown. See isStaleReading.
+  // than one of them, or too soon after it, is never shown. See isStaleReading.
   this._roomWrites = new Map();
-  // Orders read requests against settled writes. A counter, not a clock.
-  this._sequence = 0;
   // Map<UUID, {off, timer}> — rooms switched Off within the last
   // SLIDER_DEBOUNCE_MS. See openOffWindow.
   this._offWindows = new Map();
@@ -211,7 +215,8 @@ function warmup4iePlatform(log, config = {}, api) {
   // True while a read is running, whether the interval or a write asked for it.
   // Guards against stacking a second one on top of a slow one.
   this._pollInFlight = false;
-  this._refreshTimer = null;
+  // The read-backs after the latest write. See scheduleRefresh.
+  this._refreshTimers = [];
   // A refresh fell due during a read, so it runs when that read ends.
   this._refreshDue = false;
   this._stopped = false;
@@ -366,7 +371,7 @@ warmup4iePlatform.prototype = {
   // write. Callers check `_pollInFlight` first.
   readAndPush: async function () {
     this._pollInFlight = true;
-    const requestedAt = ++this._sequence;
+    const requestedAt = performance.now();
     try {
       if (!this.thermostats) return;
       const rooms = await this.thermostats.getStatus();
@@ -409,8 +414,8 @@ warmup4iePlatform.prototype = {
       clearInterval(this._pollTimer);
       this._pollTimer = null;
     }
-    clearTimeout(this._refreshTimer);
-    this._refreshTimer = null;
+    this._refreshTimers.forEach(clearTimeout);
+    this._refreshTimers = [];
     this._refreshDue = false;
     // Nothing unsent may go out after this, whether it is waiting on a timer or
     // for its turn behind another write.
@@ -932,13 +937,13 @@ function enqueueAccessoryWrite(platform, accessory, task) {
 
   let writes = platform._roomWrites.get(key);
   if (!writes) {
-    writes = { pending: 0, settledAt: 0 };
+    writes = { pending: 0, settledAt: -Infinity };
     platform._roomWrites.set(key, writes);
   }
   writes.pending++;
   const settled = () => {
     writes.pending--;
-    writes.settledAt = ++platform._sequence;
+    writes.settledAt = performance.now();
     scheduleRefresh(platform);
   };
   // Attached before the caller's own `await`, so the room is marked by the time
@@ -957,13 +962,14 @@ function enqueueAccessoryWrite(platform, accessory, task) {
 // read follows on its own timer and only updates what is shown.
 // ---------------------------------------------------------------------------
 
-// Trailing edge: each settled write restarts the wait.
+// Trailing edge: each settled write restarts both waits.
 function scheduleRefresh(platform) {
   if (platform._stopped) return;
-  clearTimeout(platform._refreshTimer);
-  // The new timer replaces a refresh still waiting for a read to end.
+  platform._refreshTimers.forEach(clearTimeout);
+  // The new timers replace a refresh still waiting for a read to end.
   platform._refreshDue = false;
-  platform._refreshTimer = setTimeout(() => refreshAfterWrite(platform), REFRESH_AFTER_WRITE_MS);
+  platform._refreshTimers = [REFRESH_AFTER_WRITE_MS, SECOND_REFRESH_AFTER_WRITE_MS]
+    .map((delay) => setTimeout(() => refreshAfterWrite(platform), delay));
 }
 
 function refreshAfterWrite(platform) {
@@ -983,11 +989,13 @@ function hasPendingWrite(platform, accessoryUuid) {
   return Boolean(writes && writes.pending > 0) || platform._unsentTemperatures.has(accessoryUuid);
 }
 
-// Too old to show: a write to the room is waiting or running, or one settled
-// after this reading was requested.
+// Too old to show: a write to the room is waiting or running, or this reading was
+// requested before the latest one settled, or too soon after it. Both times are
+// from performance.now(), which a change to the host's clock does not move.
 function isStaleReading(platform, accessoryUuid, requestedAt) {
   const writes = platform._roomWrites.get(accessoryUuid);
-  return hasPendingWrite(platform, accessoryUuid) || Boolean(writes && writes.settledAt > requestedAt);
+  return hasPendingWrite(platform, accessoryUuid) ||
+    Boolean(writes && requestedAt - writes.settledAt < STALE_AFTER_WRITE_MS);
 }
 
 // Map a Warmup error to an HAP status code. Coarse but better than the

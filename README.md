@@ -82,7 +82,7 @@ Add a platform entry to your Homebridge `config.json`:
 | `name` | yes | — | Display name in Homebridge logs |
 | `username` | yes | — | Your my.warmup.com email |
 | `password` | yes | — | Your my.warmup.com password |
-| `refresh` | no | `60` | API polling interval, seconds. A change made from HomeKit is also read back about 2 seconds later |
+| `refresh` | no | `60` | API polling interval, seconds. A change made from HomeKit is also read back about 2 seconds later, and again about 15 seconds later |
 | `duration` | no | `60` | Override duration, minutes — how long a manual temperature change stays active before the schedule resumes |
 | `disableChildLock` | no | `false` | Hide the per-thermostat **Lock** tile. Useful when the model doesn't honour the lock command (Warmup Element Wi-Fi appears to ignore it). Removes any cached lock services on next launch. |
 | `disableVacationSwitch` | no | `false` | Hide the location-wide **Vacation Mode** switch. Removes the cached accessory on next launch. |
