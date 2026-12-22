@@ -264,9 +264,8 @@ Heat only resumes the schedule; a scene sending Off + a temperature sends
 the temperature of a `fixed` room downgrades it to a timed override.
 
 **Gate, passed on 2026-12-22** ([results](.agents/handoffs/permanent-hold.md#write-test-2026-12-22),
-one room): `deviceFixed` holds in Warmup, though the wall thermostat did not show
-the held temperature, which is still to be explained; brightness writes reach the
-panel. **Our child-lock mutation is rejected** (HTTP 409: `deviceAdvanced` needs a
+one room): `deviceFixed` holds in Warmup, and the wall thermostat went on showing
+the room's temperature, not the held one; brightness writes reach the panel. **Our child-lock mutation is rejected** (HTTP 409: `deviceAdvanced` needs a
 sub-selection), so the Lock tile does not work in 3.13.2. The schema has no
 contrast field.
 

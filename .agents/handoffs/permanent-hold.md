@@ -1031,7 +1031,7 @@ One room, on the Homebridge host, run by the overseer at the owner's word for th
 
 | Probe line | Result |
 |---|---|
-| Permanent hold (`deviceFixed`) | **Works** in Warmup: `runMode` and `roomMode` `fixed`, override minutes 0. **The wall thermostat was reported not to show the held temperature**; what it showed was not recorded |
+| Permanent hold (`deviceFixed`) | **Works** in Warmup: `runMode` and `roomMode` `fixed`, override minutes 0. The wall thermostat did not show the held 19 °C: **it showed the room's 21 °C** (the owner, after the run), so nothing on the panel contradicted the hold |
 | Read-back timing | A hold and an override showed in a request sent about 1.5 s after the write was accepted, not in one sent at once. A release showed its mode within 0.4 s, but `targetTemp` took about 10 s more to move to the schedule's temperature |
 | Brightness, active and standby | Both work and both reach the screen |
 | Changes made on the thermostat | Brightness set back on the device showed in Warmup within about a minute |
