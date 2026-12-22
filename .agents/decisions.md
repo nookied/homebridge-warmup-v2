@@ -25,3 +25,4 @@ Decisions that shape the project, newest last. Neutral wording; the owner's own 
 | 19 | 2026-12-22 | 4.0: Heat arrives with the room's minimum temperature in a room that is Off | It counts as Heat alone. An Off tile shows that minimum only because the plugin raises Warmup's 0 to it. [Brief](handoffs/permanent-hold.md#leads-brief-of-row-c) |
 | 20 | 2026-12-22 | 4.0: should Heat judged from an old reading be fixed in `timed` mode too? | Yes. Heat acts on the last change made, in both modes. [Brief](handoffs/permanent-hold.md#leads-brief-of-row-c) |
 | 21 | 2026-12-22 | Should the plugin offer screen brightness in HomeKit? | Yes, as an option that is off by default, shown as a dimmable light, after 4.0. Which brightness values get a tile is still open |
+| 22 | 2026-12-22 | Should the plugin show a second location on the same account? | No: skipped. It stays the first location only |
