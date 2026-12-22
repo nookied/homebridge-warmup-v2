@@ -17,6 +17,9 @@ test/hbConfig/config.json
 test/hbConfig/auth.json
 /test/hbConfig/backups
 
+# Agent working logs: never committed (see .agents/working-rules.md)
+.agents/local/
+
 # macOS Finder droppings
 .DS_Store
 **/.DS_Store

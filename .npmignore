@@ -18,6 +18,7 @@ CLAUDE.md
 AGENTS.md
 
 # Local tool state
+.agents/
 .claude/
 .vscode/
 .idea/

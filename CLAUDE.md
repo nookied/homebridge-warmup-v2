@@ -4,6 +4,10 @@ This file is the canonical persistent memory for this project. Any assistant/age
 
 ---
 
+## Agents and working rules
+
+Who does what, and how work is recorded, is in [`.agents/`](.agents/README.md): the [roster](.agents/roster.md), the [working rules](.agents/working-rules.md), the [queue](.agents/queue.md) and each seat's brief. Read the working rules before committing anything: **this repository is public**, so committed text stays professional and working logs stay in the git-ignored `.agents/local/`.
+
 ## Project Overview
 
 **npm name:** `homebridge-warmup4ie-v2`
@@ -488,5 +492,6 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `QA_TESTS.md` | Manual pre-release checklist |
 | `CHANGELOG.md` | Release history (Keep a Changelog) |
 | `ROADMAP.md` | Development plan (M1–M7, with shipped/open status per milestone) |
-| `AGENTS.md` | Pointer to this file |
+| `AGENTS.md` | Pointer to this file and to `.agents/` |
+| `.agents/` | Roster, working rules, queue, decisions and seat briefs. Excluded from the npm tarball; `.agents/local/` is git-ignored too |
 | `CLAUDE.md` | This file — project memory for Claude Code |
