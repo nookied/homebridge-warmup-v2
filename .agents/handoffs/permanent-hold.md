@@ -16,6 +16,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's sorting](#leads-sorting-of-the-read-of-the-countdown-and-the-correction) of the read of the countdown and the correction, [the last correction's brief](#leads-brief-of-the-last-correction) and [my read of it](#leads-read-of-the-last-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-24) [the correction's brief](#leads-brief-of-queue-row-24s-correction) and [my read of it](#leads-read-of-queue-row-24s-correction)
+- [Lead's brief of queue row 31](#leads-brief-of-queue-row-31): both brightness levels from the configuration
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
@@ -38,6 +39,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 | H | The Vacation temperature (queue row 30) | Hard to undo (3) | Dropped from 4.0 ([decision 30](../decisions.md)) | [Below](#leads-brief-of-queue-row-30) |
 | I | Standby brightness as a light (queue row 24) | Hard to undo (2, 3, 4) | D | [Below](#leads-brief-of-queue-row-24) |
 | J | Holds survive Frost Protection and Vacation (queue row 11) | Hard to undo (3, 4) | Dropped from 4.0 ([decision 30](../decisions.md)) | None |
+| K | Brightness in use and in standby from the configuration (queue row 31) | Hard to undo (3, 4) | I | [Below](#leads-brief-of-queue-row-31) |
 | E | Child lock: every command is refused today, because the query lacks its sub-selection (queue row 18) | Hard to undo (4) | The owner's choice of release | [Below](#leads-brief-of-queue-row-18) |
 | F | Release text: CHANGELOG entry, README, QA checklist | Small | C2 and I | [Below](#leads-brief-of-row-f) |
 | G | QA checklist on a real Homebridge host, then the lead's security read of the whole push, then a beta before the final release ([decision 9](../decisions.md)) | Gate | F, and the release workflow change (queue row 13) | — |
@@ -1572,6 +1574,89 @@ Read of the query and point 4 in `471f640`, built by Sonnet: **accepted, nothing
 | 3. "0 % sends 0" and the query with the setting on passed on the old code | Right. Both are held now |
 
 **Not verified:** the query with the field in full against the live API, and anything on a thermostat.
+
+---
+
+# Lead's brief of queue row 31
+
+**Two screen brightness levels in the plugin configuration: in use, and standby.** Each is one level for all thermostats, sent once when it is set or changed, and left alone when empty. No HomeKit control for the level in use. Hard to undo (items 3 and 4). Rests on decisions 31 and 32. In 4.0.
+
+## The settings
+
+| Key | Sends | Levels | Empty |
+|---|---|---|---|
+| `screenLevelInUse` | `deviceAdvanced` with `brightness` | 1 to 10 | Nothing sent |
+| `screenLevelStandby` | `deviceAdvanced` with `brightnessStandby` | 0 to 10; 0 is blank, and wakes on touch | Nothing sent |
+
+They work whether or not `enableScreenBrightness` is on, and do not change what it does.
+
+## Files
+
+`src/lib/warmup4ie.js`, `src/index.js`, `config.schema.json`, tests and their helpers, README, CLAUDE.md, CHANGELOG, `QA_TESTS.md`.
+
+## Held to
+
+1. **The writes.** Standby uses the document that is there. In use gets its own, the same but for `brightness: $value`, with the room id declared `Int!` and the same room check. The two levels are never put in one request: only the separate ones have been seen to work. **The room query does not change.**
+2. **What is remembered.** For each room and each setting, the level last accepted, in `accessory.context`. A level is due when the setting holds a level and the remembered one differs. No error from Warmup counts as accepted, as for the child lock and the light.
+3. **Saved at once.** After an accepted level the plugin calls `api.updatePlatformAccessories` for that tile, if it is still one of ours. Homebridge otherwise saves the context only at a normal stop, so after a power cut the level would be sent again, over one set on the thermostat since.
+4. **When.** After each successful start, once polling has begun, for every room; and when a changed list of rooms is reconciled, so a room that appears later gets the levels once. Never at an ordinary poll. A room without a thermostat (`hasThermostat` false) is skipped and nothing is remembered for it.
+5. **Each write takes its turn in the room's queue.** They are no mode, record none and read nothing first. In use counts as a write under a key of its own, and standby under the light's key, so neither holds back the room's readings. At its turn a write is dropped if the plugin is stopping, if the room is gone, or if the level is no longer due.
+6. **A send that fails** is logged as a warning that names the room and the setting and says that it is tried again at the next start. It is not remembered, and no poll tries it again. An accepted one is logged at info.
+7. **Emptying a setting** forgets its remembered level at the next successful start, before that start saves the tiles. Setting the same level later then sends it again. The plugin has to start once with the setting empty; the README says so.
+8. **Values.** Empty is a missing key, `null` or blank text. Anything else that is not a whole number in the range, `"7"` as text included, is refused with one warning at start: nothing is sent, nothing is forgotten, and it is not rounded to the nearest level. The other setting still works.
+9. **The schema** gives both fields as whole numbers with their range and **no `default`**, as the settings form could fill one in and send a level nobody chose.
+
+## With the Screen light on
+
+| Case | What happens |
+|---|---|
+| A configured level above 0 is accepted | It becomes the level that On returns to, as one sent from Home does |
+| A configured 0 is accepted | The light shows Off. On returns to the last level above 0, or 5 |
+| A level is set later from Home, on the thermostat or in the app | It stays, also over a restart |
+| The configured level failed, and a level from Home was accepted since | The Home level stays: an accepted change from the light marks the configured level as dealt with, saved as in point 3 |
+| The setting changes later | The new level is sent once, over whatever is there |
+
+A level set on the thermostat or in the app after a failed send cannot be told apart, so the next start sends the configured one. The warning is what tells the user.
+
+## Tests
+
+Shown failing first:
+
+- the exact document and variables of the level in use, and no send without a room id;
+- both set, two rooms: each level once to each; a restart sends nothing; one changed sends only that one; both emptied, then set again, sends both;
+- neither set: nothing is sent, nothing is saved besides what is today, and the room query is the one of `471f640`, with the light off and on;
+- 0 for in use, 11, 4.5, `"7"`, `true`: one warning and nothing sent; the right value again after such a start sends nothing;
+- refused: a warning, nothing at the next polls, sent at the next start;
+- accepted: the save comes after the level is in the context, and once for each accepted level;
+- a room added while running gets both, the others nothing; a room without a thermostat gets nothing;
+- a level still waiting behind a slow write at a stop is not sent, and is sent at the next start;
+- each row of the light's table; a hold, Heat and an Off next to a configured level are unaffected;
+- the random test sometimes starts with both set, with no new rule broken.
+
+The simulated Warmup has to tell the two levels apart by the document: both call the variable `value`. No existing test changes.
+
+## Texts
+
+- **README:** both keys in the table, and a short part next to the Screen light: sent once at a start of Homebridge, what empty means, how to send a level again (empty, restart, set, restart), that some models may accept and ignore it, and that clearing Homebridge's accessory cache sends the levels again. "The brightness while in use is not offered" becomes "is not a HomeKit control" and points there.
+- **Going back to 3.x:** the thermostats keep their levels. The two keys do nothing there.
+- **CHANGELOG,** under Added. **CLAUDE.md:** the settings, the API table, "How it runs", and the known issue that says active brightness is not offered.
+- **`QA_TESTS.md`:** on a host, both levels reach the screens after a restart; one changed on a thermostat survives the next restart; an emptied setting changes nothing.
+
+## Upgrade
+
+Nothing changes for anyone who sets neither. The remembered levels are new values in the tile's context, which 3.13.2 neither reads nor clears.
+
+## Evidence owed
+
+The tests and the gate. On one thermostat: each level reaches the screen, and a level changed on the thermostat survives a restart. The document for the level in use has so far been sent only with the room id declared `Int`.
+
+## Accepted
+
+If Warmup hangs, an Off in the same room can wait behind both levels, as behind any two changes. It can happen only at a start that has a level to send.
+
+## Read by
+
+A fresh Claude session reads the diff. Then my security read: points 1 to 5 and 7.
 
 ---
 
