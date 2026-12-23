@@ -39,3 +39,4 @@ Decisions that shape the project, newest last. Neutral wording; the owner's own 
 | 33 | 2026-12-23 | Should the publishing workflow be tightened before the first beta tag? | Yes. Tests and development tools run in a job without the right to publish, and the GitHub actions are pinned to exact versions |
 | 34 | 2026-12-23 | What does the tile of a room that is Off show as its temperature, instead of the room's minimum? | The temperature that turning Heat on would hold, in 4.0. The room still shows Off and nothing heats; a scene saved from that tile records this temperature |
 | 35 | 2026-12-23 | Do the tiles of rooms under Frost Protection or Vacation, which HomeKit also shows as Off, change with decision 34? | No: they show what Warmup reports, as before |
+| 36 | 2026-12-23 | Does 4.0 go out as a beta first? | No: 4.0.0 is released directly, without a beta. It goes to `latest`, and is the first run of the new publishing jobs. The tag still needs the owner's word |
