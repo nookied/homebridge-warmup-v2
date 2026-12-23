@@ -54,7 +54,9 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 
 **Not scheduled:** holding "until the next heating period".
 
-**Open:** what an Off room's tile shows instead of 5 °C, and what Apple Home and Siri actually send for scenes.
+**Agreed for 4.0:** an Off room's tile shows the temperature Heat would hold, instead of 5 °C ([decision 34](.agents/decisions.md)).
+
+**Open:** what Apple Home and Siri actually send for scenes.
 
 ---
 
