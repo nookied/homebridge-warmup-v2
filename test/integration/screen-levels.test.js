@@ -330,6 +330,27 @@ describe('the screen levels of config.json', () => {
       expect(await sending(() => restart(BOTH))).toEqual([]);
     });
 
+    // 3 accepted, then 9 refused or its answer lost, then 3 again: nobody knows
+    // what the screen has, so 3 is sent.
+    describe.each([
+      [IN_USE, 'in use', 'brightness'], [STANDBY, 'screen', 'brightnessStdby']
+    ])('%s at 3, then 9', (key, write, field) => {
+      test.each([
+        [{ refuse: true }, 'restart'], [{ refuse: true }, 'power cut'],
+        [{ lose: true }, 'restart'], [{ lose: true }, 'power cut']
+      ])('which fails with %o: 3 set again is sent, after a %s', async (trouble, stop) => {
+        const again = stop === 'restart' ? restart : powerCut;
+        await start({ [key]: 3 });
+        warmup.next('deviceAdvanced', trouble);
+        await restart({ [key]: 9 });
+        expect(logged('warn')).toEqual([expect.stringContaining(`${key} 9 failed`)]);
+
+        expect(await sending(() => again({ [key]: 3 }))).toEqual([`${write} 3 ${FIRST}`]);
+        expect(warmup.room(FIRST)[field]).toBe(3);
+        expect(await sending(() => again({ [key]: 3 }))).toEqual([]);
+      });
+    });
+
     test('an accepted one is logged', async () => {
       await start(BOTH);
 
@@ -470,6 +491,19 @@ describe('the screen levels of config.json', () => {
         expect(warmup.sent()).toEqual([`screen 0 ${FIRST}`, `screen ${level} ${FIRST}`]);
       }
     );
+
+    test('a level in use still on its way does not hold back the level a poll shows', async () => {
+      let held;
+      await start({ ...LIGHT, screenLevelInUse: 6 }, [{}], (w) => { held = w.hold('deviceAdvanced'); });
+      expect(shown()).toEqual([true, 70]);
+      warmup.change(FIRST, { brightnessStdby: 2 });
+
+      await poll();
+
+      expect(logged('info')).not.toContainEqual(expect.stringContaining(`${IN_USE} 6 sent`));
+      expect(shown()).toEqual([true, 20]);
+      held.release();
+    });
 
     test('a level set later from Home or elsewhere stays, also over a restart', async () => {
       await start(STANDBY_WITH_LIGHT);

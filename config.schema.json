@@ -99,7 +99,7 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 10,
-        "description": "How bright every thermostat's screen is while nobody is using it, 0 to 10; 0 is a blank screen that wakes on touch. Sent once, at the next start of Homebridge after you set or change it, so a level set later on a thermostat or from Home stays. Leave empty to leave the thermostats as they are. Works with or without 'Screen brightness as a light'. Some models may accept the command and ignore it."
+        "description": "How bright every thermostat's screen is while nobody is using it, 0 to 10; on the one thermostat tried, 0 was blank and woke on touch. Sent once, at the next start of Homebridge after you set or change it, so a level set later on a thermostat or from Home stays. Leave empty to leave the thermostats as they are. Works with or without 'Screen brightness as a light'. Some models may accept the command and ignore it."
       }
     }
   }

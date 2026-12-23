@@ -1426,8 +1426,8 @@ async function writeStandbyLevel(platform, accessory, level) {
 
 // ---------------------------------------------------------------------------
 // The two screen levels of config.json. Each is sent to a room once, and again
-// only when the setting changes, so that a level set later on a thermostat, in
-// the app or from the light stays.
+// only when the setting changes, so that a level set later on a thermostat or
+// from the light stays.
 // ---------------------------------------------------------------------------
 
 // `accepted` names where a tile keeps the level dealt with for its room, and
@@ -1490,6 +1490,7 @@ async function sendScreenLevel(platform, accessory, setting) {
       // Not sent while stopping, to a room that has gone, or when no longer due.
       if (platform._stopped || platform.accessories.get(accessory.UUID) !== accessory
         || !isLevelDue(accessory, setting)) return;
+      forgetLevel(platform, accessory, setting);
       await setting.write(platform, accessory, level);
       rememberLevel(platform, accessory, setting);
       platform.log.info('%s: %s %s sent', accessory.displayName, key, level);
@@ -1498,6 +1499,15 @@ async function sendScreenLevel(platform, accessory, setting) {
     platform.log.warn('%s: %s %s failed: %s. It is tried again at the next start of Homebridge.',
       accessory.displayName, key, level, err.message);
   }
+}
+
+// After a failed send nobody knows what the screen has, so the level being
+// replaced is forgotten before the new one goes out. Saved at once, for a power
+// cut: whatever the setting then holds at the next start is sent.
+function forgetLevel(platform, accessory, { accepted }) {
+  if (accessory.context[accepted] === undefined) return;
+  delete accessory.context[accepted];
+  platform.api.updatePlatformAccessories([accessory]);
 }
 
 // Saved at once: Homebridge otherwise keeps a tile's context only over a normal

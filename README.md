@@ -98,7 +98,7 @@ Add a platform entry to your Homebridge `config.json`:
 | `disableAirSensor` | no | `false` | Hide the standalone **"Air"** temperature-sensor tile. See [Which temperature am I looking at?](#which-temperature-am-i-looking-at) — if your thermostat is in **air** mode the tile duplicates the Thermostat exactly and you can safely turn it off; in **floor** mode it is the only place to see air temperature. Removes any cached air-sensor services on next launch. |
 | `enableScreenBrightness` | no | `false` | Add a dimmable light per thermostat for the brightness of its screen. See [Screen brightness](#screen-brightness). Turning it off again removes the lights on next launch. |
 | `screenLevelInUse` | no | empty | How bright every thermostat's screen is while in use, `1` to `10`. Sent once when set or changed; empty, the plugin does not touch it. See [Screen brightness levels](#screen-brightness-levels) |
-| `screenLevelStandby` | no | empty | The same while nobody is using the screen, `0` to `10`; `0` is blank. See [Screen brightness levels](#screen-brightness-levels) |
+| `screenLevelStandby` | no | empty | The same while nobody is using the screen, `0` to `10`; on the one thermostat tried, `0` was blank and woke on touch. See [Screen brightness levels](#screen-brightness-levels) |
 
 ### Which temperature am I looking at?
 
@@ -202,12 +202,13 @@ Two settings give every thermostat the same screen brightness. They work with or
 | Key | The screen | Levels |
 |---|---|---|
 | `screenLevelInUse` | while somebody is using it | 1 to 10 |
-| `screenLevelStandby` | while nobody is using it | 0 to 10; 0 is blank, and wakes on touch |
+| `screenLevelStandby` | while nobody is using it | 0 to 10; 0 was blank, and woke on touch, on the one thermostat tried |
 
-- **A level is sent once**, to every thermostat, at the next start of Homebridge after you set or change it. A level set later on a thermostat, in the MyHeating app or from the light stays.
+- **A level is sent once**, to every thermostat, at the next start of Homebridge after you set or change it. A level set later on a thermostat or from the light stays.
 - **Left empty**, that brightness is not touched.
-- **To send a level again:** empty the setting, restart, set it and restart. The plugin has to start once with the setting empty. Clearing Homebridge's accessory cache also sends the levels again.
-- A room added while the plugin runs gets the levels once, when it appears.
+- **To send a level again:** empty the setting, restart, set it and restart. The plugin has to start once with the setting empty.
+- **A new tile gets the levels again.** The plugin remembers them with the tile, so they are sent again after Homebridge's accessory cache is cleared, after the plugin is moved into or out of a child bridge, or when a room disappears from Warmup and comes back.
+- A room added while the plugin runs gets the levels once, when it appears, if it has a thermostat by then; otherwise at the next start after one is paired.
 - If a send fails, the log names the room and the setting, and the level is sent again at the next start. With the light on, a standby level you set from Home in the meantime stays instead.
 - With the light on, a standby level above 0 is the one **On** returns to, and 0 shows the light off.
 - A value that is not a whole number in its range is warned about at startup and not sent.
