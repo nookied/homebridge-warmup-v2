@@ -16,7 +16,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's sorting](#leads-sorting-of-the-read-of-the-countdown-and-the-correction) of the read of the countdown and the correction, [the last correction's brief](#leads-brief-of-the-last-correction) and [my read of it](#leads-read-of-the-last-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-24) [the correction's brief](#leads-brief-of-queue-row-24s-correction) and [my read of it](#leads-read-of-queue-row-24s-correction)
-- [Lead's brief of queue row 31](#leads-brief-of-queue-row-31): both brightness levels from the configuration, [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-31), [my read](#leads-read-of-queue-row-31) and [the correction's brief](#leads-brief-of-queue-row-31s-correction)
+- [Lead's brief of queue row 31](#leads-brief-of-queue-row-31): both brightness levels from the configuration, [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-31), [my read](#leads-read-of-queue-row-31) [the correction's brief](#leads-brief-of-queue-row-31s-correction) and [my read of it](#leads-read-of-queue-row-31s-correction)
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
@@ -1708,6 +1708,18 @@ Small. `src/index.js`, `test/integration/screen-levels.test.js`, `config.schema.
 **Tried** on a scratch copy: point 1 mends the case for both settings, with a power cut too, and no existing test changes.
 
 **Read by** the session that read row 31: the diff only. I read point 1.
+
+# Lead's read of queue row 31's correction
+
+Read of point 1 in `f509cc1`, built by Sonnet: **accepted, nothing to change.** The rest of the diff is for the session that read row 31.
+
+- **The change.** The remembered level is deleted and the tile saved after the last check and right before the send. A level that is dropped at its turn forgets nothing.
+- **Tried,** offline, on a scratch copy: 3 accepted, 9 refused, its answer lost or the connection dropped, then 3 again, for both settings, with and without a power cut: 3 is sent each time, and the room has it. The same when the power goes while 9 is on its way. An accepted level still survives a power cut without being sent again, and a level from Home after a failed send still stays.
+- **Gate:** 883 passed, 5 skipped; lint and smoke green.
+- **Guards:** four broken one at a time, three noticed by a test. Not noticed: forgetting a level that is then not sent, for example at a stop. The code is right there, and a fault would only send a level once too often. A test can go in with a later change.
+- **Known limit:** Homebridge 2.6.0 can put a save off by up to a second. A power cut in that second leaves the old level on disk. It matters only if the setting is also put back before the next start.
+
+**Not verified:** anything live.
 
 ---
 
