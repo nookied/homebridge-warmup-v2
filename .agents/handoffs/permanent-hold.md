@@ -8,7 +8,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's sorting of the re-read of row B](#leads-sorting-of-the-re-read-of-row-b), and [the correction's brief](#leads-brief-of-row-bs-correction): one record of unsent temperatures
 - [Lead's sorting of queue row 16](#leads-sorting-of-queue-row-16): changes still sent when Homebridge stops, with the owner's choice and [a brief](#leads-brief-of-queue-row-16)
 - [Lead's brief of queue row 13](#leads-brief-of-queue-row-13): a beta channel in the release workflow
-- [Lead's brief of queue row 17](#leads-brief-of-queue-row-17): publishing in a job of its own, and pinned actions
+- [Lead's brief of queue row 17](#leads-brief-of-queue-row-17): publishing in a job of its own, and pinned actions, [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-17), [my read](#leads-read-of-queue-row-17) and [the correction's brief](#leads-brief-of-queue-row-17s-correction)
 - [Lead's brief of row A2](#leads-brief-of-row-a2): readings taken just after a write
 - [Lead's brief of row C](#leads-brief-of-row-c): the permanent hold
 - [Lead's read of row C](#leads-read-of-row-c) and [the sorting](#leads-sorting-of-the-read-of-row-c)
@@ -682,7 +682,7 @@ No new dependency.
 
 - The release steps and "CI / secrets": the three jobs, and which one may publish.
 - How to move a pin: look up the commit of the new version, change it in both files, and let CI run on a branch before a tag. Nothing does this automatically.
-- If publishing fails, nothing was published: fix it on a new commit and tag the next beta. If only the GitHub release fails, run the failed job again.
+- What to do when a job fails. *This brief first said that nothing is published when publishing fails. That is wrong, see [the correction](#leads-brief-of-queue-row-17s-correction).*
 
 ## The owner's step in GitHub
 
@@ -715,6 +715,65 @@ A fresh Claude session reads the diff. Then my security read of both workflow fi
 ## Not in this row
 
 The rest of queue row 29, and automatic updates of the pins.
+
+# Lead's sorting of the read of queue row 17
+
+A fresh session read `be7f9f2` and accepted it, with findings:
+
+| Found | Goes to |
+|---|---|
+| 1. A red `publish` job can still have published: npm sends again after a server or network error, and is refused if the first one was stored | Correction, point 1. A fault of my brief |
+| 2. "Re-run all jobs" runs `publish` again, which fails on a version that is out and skips `release`. A failure that is not the code's needs only a re-run. An old beta run again after a newer one would move `beta` back | Correction, point 1 |
+| 3. GitHub sends no alert for an action pinned to a commit | Correction, point 2 |
+| 4. 13 of 30 broken variants pass the test, `needs: test` removed from `publish` among them | Correction, point 3 |
+| 5. The comment in `ci.yml` says that every push tries what a release will use, which is not true of the release action | Correction, point 2 |
+| 5. "Shown to fail on the old files" holds for 4 of 7 cases | Not a fault of the build. The old files had no `registry-url` or `environment` to find |
+| The release text is cut at the end, not refused, with this pin | The overseer's queue row 33 |
+
+# Lead's read of queue row 17
+
+Security read of `release.yml` and `ci.yml` in `be7f9f2`, built by Sonnet: **accepted, with the [correction](#leads-brief-of-queue-row-17s-correction) before the first beta tag.** The workflow files need one comment changed. The rest is the test and CLAUDE.md.
+
+| Question | Found |
+|---|---|
+| Can anything but the publish step publish to npm? | No. `id-token: write` is in one job, which checks out, sets up Node and runs four fixed steps. No package is installed there, no cache restored, and npm runs no script of ours |
+| Can tests or development tools write to the repository? | No. Their token only reads, in both files, and checkout does not keep it |
+| Can the release action publish? | No. It has its own job without the publishing right. It can write to the repository, which making a release needs |
+| Can the tag's name reach a shell? | No. It is read as a variable, or picks one of two fixed texts |
+| Did anything needed for trusted publishing move? | No. Same file name and trigger, no `environment`, no `registry-url` |
+
+**What I ran,** offline except for looking up tags: all three pins are the commits of the versions named beside them; the publish command as a dry run sends `4.0.0-beta.0` to `beta` and `4.0.0` to `latest`, 18 files each, from a clone without `node_modules`; 890 passed, 5 skipped, lint and smoke green.
+
+**What this does not cover:** a tag runs the workflow file of its own commit, so whoever can push a `v*` tag can publish. That is the owner's step in the brief, and it is not set up yet.
+
+**Not verified:** the jobs themselves. Only the first beta tag proves them.
+
+# Lead's brief of queue row 17's correction
+
+Small. CLAUDE.md, a comment in `.github/workflows/ci.yml`, `test/unit/workflows.test.js`. **`release.yml` does not change.**
+
+1. **CLAUDE.md, what to do when a release run goes red.** It replaces the two lines under step 7:
+
+| Red | Do |
+|---|---|
+| `test` | Nothing was published. If the code is at fault, fix it on a new commit and tag the next version. If not, "Re-run failed jobs" |
+| `publish` | Look first, after a minute: `npm view homebridge-warmup4ie-v2 versions dist-tags`. A red job can still have published |
+| ... the version is there | It is out. Do not run it again. Make the GitHub release by hand for that tag, as a prerelease for a beta |
+| ... it is not there | As for `test` |
+| `release` | "Re-run failed jobs". The version is on npm |
+
+   Below it: never "Re-run all jobs", because `publish` then fails on a version that is out, and `release` is skipped. Never run an older version again once a newer one is out, because it would move `beta` back.
+2. **Texts.** The comment in `ci.yml` says that a push tries the two actions both files share, and that the release action is tried only by a tag. CLAUDE.md says that GitHub sends no alert for an action pinned to a commit, so the three are looked up by hand before a stable release: is there a security fix newer than the pin?
+3. **The test compares whole jobs instead of looking for single slips.** With comments removed and commit ids replaced by a placeholder:
+   - the `publish` and `release` jobs are exactly the text in the test;
+   - the file has exactly the jobs `test`, `publish` and `release`, and starts with `permissions: {}`;
+   - the rights of `test`, and of `ci.yml`, are exactly `contents: read`.
+
+   A change to `release.yml` then has to be made in the test too, on purpose. A comment there says so. The checks of the pins, of `registry-url`, `environment` and `--tag latest` stay for both files. Those the comparison makes needless go.
+
+**Tests.** Shown to fail for each of the reader's 13 variants, and for an added job that can write. Tried on a scratch copy: a test like this fails for 14 broken variants, all of which pass today, and passes on the file as it is.
+
+**Read by** the session that read row 17: the diff only. I do not read it again unless `release.yml` changes.
 
 ---
 
