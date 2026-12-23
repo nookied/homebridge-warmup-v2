@@ -133,7 +133,9 @@ prove. Each is written so a failure is unambiguous.
 
 Use the default `holdMode`, with Homebridge debug mode on, so the log shows each `Set …` line and when it arrived. Record what happened beside each item: several have never been observed. Anything seen to differ from the README or the `CHANGELOG.md` entry is corrected there before the tag.
 
-**Before the tag**
+For 4.0.0 the owner chose to release without running what is left of this section ([decision 37](.agents/decisions.md)). What has not been seen is listed in the `CHANGELOG.md` entry.
+
+**Vacation**
 
 - [ ] **Vacation Mode off with no vacation on** → hold one room, note what every room is doing, then turn Vacation Mode off from a scene (it needs `disableVacationSwitch` to be `false`). No room changes: the hold stays and Off rooms stay Off. Put the rooms back if any did change
 

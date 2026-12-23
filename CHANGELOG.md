@@ -196,6 +196,9 @@ are listed at the end of this entry.
   what a tile shows under it, that turning it off returns held and Off rooms to
   their schedule, what Warmup does with Heat, Auto or a temperature sent to one
   room meanwhile, and what a held room returns to after Vacation.
+- **Vacation Mode off with no vacation running**, for example from a scene: the
+  plugin sends it all the same, and whether it ends holds or changes rooms that
+  are Off is not known.
 - **Scenes and Siri:** what they send, and whether a scene arrives as one
   request.
 - **The tile of a room that is Off:** how the Home app shows its temperature.
