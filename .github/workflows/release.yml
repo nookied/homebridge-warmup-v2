@@ -5,25 +5,66 @@ on:
     tags:
       - 'v*'
 
+# No rights unless a job names them, so a job added later has none.
+permissions: {}
+
 jobs:
-  publish:
+  # Everything that runs development tools and tests, and so the many packages
+  # other people wrote, runs here: in a job that can neither publish to npm nor
+  # write to the repository.
+  test:
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # for softprops/action-gh-release
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # setup-node v5 added automatic caching when package.json carries a
+      # `packageManager` field. Ours does not, and `cache: npm` below is
+      # explicit, so behaviour is unchanged — but if `packageManager` is ever
+      # added, set `package-manager-cache: false` or expect double caching.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Smoke
+        run: npm run smoke
+
+  # The only job that can publish. It installs nothing and runs no script of
+  # this repository: the package has no build step, so a plain checkout holds
+  # everything npm packs. Keep it that way: no install, no npm script, no cache
+  # and no files handed over from another job.
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
       # Mints the OIDC token npm exchanges for publish rights. This is the
       # ONLY credential in the release path — there is no NPM_TOKEN. See the
       # "Publish to npm" step.
       id-token: write
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
-      # setup-node v5 added automatic caching when package.json carries a
-      # `packageManager` field. Ours does not, and `cache: npm` below is
-      # explicit, so behaviour is unchanged — but if `packageManager` is ever
-      # added, set `package-manager-cache: false` or expect double caching.
+      # `package-manager-cache: false` switches off the automatic caching of
+      # setup-node v5+, so nothing cached by an earlier run is restored here.
       #
       # NOTE: `registry-url` is deliberately NOT set here, and must not be
       # re-added. It makes setup-node write
@@ -34,13 +75,10 @@ jobs:
       # `404 PUT` that a dead token produces. registry.npmjs.org is the
       # default registry anyway, so nothing is lost by omitting it.
       # See actions/setup-node#1551 and npm/documentation#1960.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
-          cache: npm
-
-      - name: Install
-        run: npm ci
+          package-manager-cache: false
 
       - name: Verify tag matches package.json version
         run: |
@@ -51,15 +89,6 @@ jobs:
             exit 1
           fi
           echo "Tag and package.json version both: $PKG"
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Test
-        run: npm test
-
-      - name: Smoke
-        run: npm run smoke
 
       # Trusted publishing needs npm >= 11.5.1 (and Node >= 22.14). `lts/*`
       # satisfies both today, but if it ever resolves to something older the
@@ -103,6 +132,10 @@ jobs:
       # and publishes the attestation automatically, and passing the flag as
       # well is redundant.
       #
+      # `--ignore-scripts` keeps a lifecycle script added to package.json
+      # later (`prepublishOnly`, `prepack` and so on) from running with the
+      # right to publish.
+      #
       # If this ever 404s again, the first thing to check is that the trusted
       # publisher config on npmjs.com still matches this repo AND this
       # workflow *filename* — npm matches on the filename alone, so renaming
@@ -117,10 +150,23 @@ jobs:
       # prerelease, or a version older than the newest stable one already
       # published. Naming `latest` switches off both checks.
       - name: Publish to npm
-        run: npm publish --access public ${{ contains(github.ref_name, '-') && '--tag beta' || '' }}
+        run: npm publish --access public --ignore-scripts ${{ contains(github.ref_name, '-') && '--tag beta' || '' }}
+
+  # A job of its own, so that the third-party release action cannot publish to
+  # npm. A failed GitHub release can also be run again without publishing twice.
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the GitHub Release
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}

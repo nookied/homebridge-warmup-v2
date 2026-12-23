@@ -126,7 +126,8 @@ homebridge-warmup4ie-v2/
 │   │   ├── hold.test.js                      The whole `permanent`-mode table
 │   │   ├── firmware-and-energy.test.js       deriveFirmwareRevision + deriveTotalConsumption
 │   │   ├── eve-characteristic.test.js        Eve TotalConsumption characteristic definition
-│   │   └── vendored-fakegato.test.js         Vendored fakegato: factory loads, fs round-trip, no Drive
+│   │   ├── vendored-fakegato.test.js         Vendored fakegato: factory loads, fs round-trip, no Drive
+│   │   └── workflows.test.js                 Workflow files: pinned actions, and which job may publish
 │   ├── integration/
 │   │   ├── bootstrap.test.js                 REST login → GraphQL owned[] → callback
 │   │   ├── simulated-warmup.test.js          The simulated Warmup, driven through the real client
@@ -483,7 +484,9 @@ Or via Homebridge UI: Plugins tab → search for `homebridge-warmup4ie-v2` → I
 4. Update `CHANGELOG.md` with the new version's entry (date, sections).
 5. `npm version patch|minor|major` — bumps `package.json` and creates a `vX.Y.Z` git tag.
 6. `git push --follow-tags` — pushes the commit + tag.
-7. CI's `release.yml` (triggered by the tag) lints, tests, smokes, then `npm publish` authenticated by **GitHub OIDC trusted publishing** (no token), then creates a GitHub Release. Provenance is generated automatically — do not re-add `--provenance`.
+7. CI's `release.yml` (triggered by the tag) runs three jobs in turn ([CI / secrets](#ci--secrets)): `test` (lint, tests, smoke), then `publish` (`npm publish`, authenticated by **GitHub OIDC trusted publishing**, no token), then `release` (the GitHub Release). Only `publish` may publish. Provenance is generated automatically — do not re-add `--provenance`.
+   - If publishing fails (`test` or `publish` is red), nothing was published: fix it on a new commit and tag the next version, which during a beta is the next beta.
+   - If only the GitHub release fails, run the failed job again. The version is already on npm, and `publish` does not run twice.
 
 #### Beta releases
 
@@ -504,9 +507,19 @@ A version with a hyphen goes to npm's `beta` channel and is marked as a prerelea
 
 ### CI / secrets
 
-- `.github/workflows/ci.yml` — lint + test + smoke on Node 22 / 24 / 26, every push and PR.
-- `.github/workflows/release.yml` — tag-driven (`v*`) publish + Release. Verifies tag matches `package.json` version before publishing. A version with a hyphen is published with `--tag beta` and marked as a prerelease on GitHub; any other version is published with no `--tag`. Never add `--tag latest`: naming it switches off npm's refusal to publish a prerelease or an older version there.
-- **No npm secret is required.** Publishing uses npm **trusted publishing** (GitHub OIDC), configured on npmjs.com under the package's *Trusted Publisher* settings: org `nookied`, repo `homebridge-warmup-v2`, workflow filename `release.yml`, environment blank. The workflow's `id-token: write` permission is the only credential in the path.
+- `.github/workflows/ci.yml` — lint + test + smoke on Node 22 / 24 / 26, every push and PR, with a read-only token.
+- `.github/workflows/release.yml` — tag-driven (`v*`) publish + Release, in three jobs. The file grants no rights by default (`permissions: {}`); each job names its own:
+
+  | Job | Rights | Runs |
+  |---|---|---|
+  | `test` | `contents: read` | `npm ci`, lint, test, smoke |
+  | `publish`, after `test` | `contents: read`, `id-token: write` | tag check, npm version check, removal of old npm tokens, `npm publish` |
+  | `release`, after `publish` | `contents: write` | the GitHub Release |
+
+- **Only `publish` may publish.** It installs nothing and runs nothing of this repository's but `npm publish --ignore-scripts`: no `npm ci`, no npm script, no cache, no files from another job. The tests and development tools, with the many packages they bring in, run in `test`. The third-party release action runs in `release`. Neither can publish. `test/unit/workflows.test.js` guards the main points.
+- The tag has to match the `package.json` version. A version with a hyphen is published with `--tag beta` and marked as a prerelease on GitHub; any other version is published with no `--tag`. Never add `--tag latest`: naming it switches off npm's refusal to publish a prerelease or an older version there.
+- **Every action is pinned to a full commit id**, with the version in a comment. Nothing moves a pin automatically. To move one, look up the commit of the new version with `git ls-remote https://github.com/<owner>/<action>.git 'refs/tags/vX.Y.Z*'` (where two lines come back, the commit is the one ending in `^{}`), change it in both workflow files, and let CI run on a branch before a tag. `softprops/action-gh-release` is only in `release.yml`, so CI does not try it: its first run is at the next tag.
+- **No npm secret is required.** Publishing uses npm **trusted publishing** (GitHub OIDC), configured on npmjs.com under the package's *Trusted Publisher* settings: org `nookied`, repo `homebridge-warmup-v2`, workflow filename `release.yml`, environment blank. The `publish` job's `id-token: write` permission is the only credential in the path.
   - This replaced a long-lived Granular Access Token in v3.12.0. That token expired silently after 90 days and broke the release with a **`404 Not Found - PUT`** — npm reports a dead or unauthorized token as a missing package, so a 404 on publish means *auth*, not a missing package. Trusted publishing has no expiry, so this cannot recur.
   - **Two traps that both produce that same misleading 404:**
     1. **Never set `registry-url` on `actions/setup-node`.** It writes `//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}` into `.npmrc`; with no token that expands to empty, npm decides auth is already configured, and never starts the OIDC exchange. (`actions/setup-node#1551`, `npm/documentation#1960`.) The workflow carries a comment saying so, plus a defensive step that strips any `_authToken` line.
@@ -587,6 +600,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/unit/firmware-and-energy.test.js` | `deriveFirmwareRevision` + `deriveTotalConsumption` (incl. the null-vs-zero contract) |
 | `test/unit/eve-characteristic.test.js` | Eve `TotalConsumption` custom-characteristic definition |
 | `test/unit/vendored-fakegato.test.js` | The only automated coverage `src/vendor/` has. Loads the factory as `src/index.js` does, drives the fs round-trip through `fakegato-storage.js`, and asserts the Drive backend stays gone in source and at runtime. **Do not delete when re-syncing the vendored copy** — eslint ignores that directory and the platform tests mock the module, so nothing else would catch a bad copy, and the runtime failure is silent. |
+| `test/unit/workflows.test.js` | Reads `ci.yml` and `release.yml` as text: every action pinned to a commit, `id-token: write` only in the `publish` job, that job installing nothing, and `npm publish` with `--ignore-scripts`. Nothing else would notice a slip in `release.yml` before a tag is pushed. |
 | `test/integration/bootstrap.test.js` | REST login → GraphQL owned[] → callback (full happy + error paths) |
 | `test/integration/poll.test.js` | getStatus refreshes cache; multiple polls don't duplicate |
 | `test/integration/error-recovery.test.js` | Failed poll cache preservation + 401 token-refresh sequence |

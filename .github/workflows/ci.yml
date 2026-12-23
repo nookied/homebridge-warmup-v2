@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only. That is the repository's default too; named here so that it does
+# not depend on a setting.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Node ${{ matrix.node }} on ${{ matrix.os }}
@@ -18,11 +23,15 @@ jobs:
         node: ['22', '24', '26']
 
     steps:
-      - uses: actions/checkout@v7
+      # The actions are pinned to the commits release.yml uses, so every push
+      # tries what a release will use. Move a pin in both files.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # setup-node v5+ auto-caches when package.json has a `packageManager`
       # field; ours does not, and `cache: npm` below is explicit.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
