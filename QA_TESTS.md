@@ -10,7 +10,7 @@ Budget: ~15 minutes per release, not counting [section 5c](#5c-new-in-40-what-on
 
 - [ ] Working from a clean `git status` on the release branch
 - [ ] `package.json` `version` matches the planned tag (e.g. `3.0.0` for tag `v3.0.0`)
-- [ ] `CHANGELOG.md` has an entry for the new version, dated the day it is tagged (a beta's heading reads "unreleased" until then)
+- [ ] `CHANGELOG.md` has an entry for the new version, dated the day it is tagged
 - [ ] `package.json` `repository.url` matches the GitHub repo URL exactly (sigstore provenance is strict — see CHANGELOG note for v2.1.0)
 - [ ] `npm run lint` clean
 - [ ] `npm test` all green (offline + integration)
@@ -131,7 +131,11 @@ prove. Each is written so a failure is unambiguous.
 
 ## 5c. New in 4.0: what only a real host can show
 
-Use the default `holdMode`, with Homebridge debug mode on, so the log shows each `Set …` line and when it arrived. Record what happened beside each item: several have never been observed. Anything seen to differ from the README or the `CHANGELOG.md` entry is corrected there before the final release.
+Use the default `holdMode`, with Homebridge debug mode on, so the log shows each `Set …` line and when it arrived. Record what happened beside each item: several have never been observed. Anything seen to differ from the README or the `CHANGELOG.md` entry is corrected there before the tag.
+
+**Before the tag**
+
+- [ ] **Vacation Mode off with no vacation on** → hold one room, note what every room is doing, then turn Vacation Mode off from a scene (it needs `disableVacationSwitch` to be `false`). No room changes: the hold stays and Off rooms stay Off. Put the rooms back if any did change
 
 **Holds and timing**
 
@@ -194,11 +198,11 @@ Use the default `holdMode`, with Homebridge debug mode on, so the log shows each
 - [ ] After rollback, confirm previous version's behaviour returns
 - [ ] Document the previous-good version + SHA in the GitHub Release notes
 
-## 8. After the first beta tag
+## 8. After the tag
 
-- [ ] `npm view homebridge-warmup4ie-v2 dist-tags` shows `beta` on the new version and `latest` unchanged
-- [ ] The GitHub release says "Pre-release"
-- [ ] On the host, the Vacation Mode and Frost Protection tiles show the beta's version number (`4.0.0-beta.0`) as their firmware
+- [ ] `npm view homebridge-warmup4ie-v2 dist-tags` shows `latest` on the new version, and no `beta`
+- [ ] The GitHub release is not marked "Pre-release"
+- [ ] On the host, the Vacation Mode and Frost Protection tiles, where shown, give the new version's number as their firmware
 
 ---
 

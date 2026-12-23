@@ -509,17 +509,18 @@ Or via Homebridge UI: Plugins tab → search for `homebridge-warmup4ie-v2` → I
 
 #### Beta releases
 
-A version with a hyphen goes to npm's `beta` channel and is marked as a prerelease on GitHub; the workflow never makes it `latest`. For a beta and the release that follows it, step 5 takes these commands:
+4.0.0 goes out with `npm version major`, straight to `latest`, with no beta ([decision 36](.agents/decisions.md)).
 
-| Step | Command | Version |
-|---|---|---|
-| First beta of 4.0 | `npm version premajor --preid beta` | `4.0.0-beta.0` |
-| Each later one | `npm version prerelease --preid beta` | `4.0.0-beta.1`, then `.2` and so on |
-| The final release | `npm version major` | `4.0.0` |
+For a later version that should have a beta first: a version with a hyphen goes to npm's `beta` channel and is marked as a prerelease on GitHub; the workflow never makes it `latest`. Step 5 takes these commands:
 
-- `npm version prerelease --preid beta` run on 3.13.2 gives `3.13.3-beta.0`, not a 4.0 beta, so the first one has to be `premajor`.
-- The tag has to be on a commit that contains the workflow's beta handling.
-- `npm version` does not touch the texts. Before the first beta tag, date the CHANGELOG heading `4.0.0-beta.0`; before the final release, rename it to `4.0.0` with that day's date and remove the README's beta paragraph.
+| Step | Command |
+|---|---|
+| First beta | `npm version prepatch\|preminor\|premajor --preid beta` |
+| Each later one | `npm version prerelease --preid beta` |
+| The final release | `npm version patch\|minor\|major` |
+
+- `npm version prerelease --preid beta` run on a release makes a patch beta, whatever is planned, so the first one of a minor or major has to be `preminor` or `premajor`.
+- `npm version` does not touch the texts. Date or rename the CHANGELOG heading by hand before each tag.
 - A published version cannot be replaced. A bad beta is followed by the next beta.
 - After each beta, `npm view homebridge-warmup4ie-v2 dist-tags` must show `latest` unchanged. Testers install `homebridge-warmup4ie-v2@beta`.
 - Every tag push needs the owner's go-ahead for that tag.

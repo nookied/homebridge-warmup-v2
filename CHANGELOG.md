@@ -7,11 +7,10 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
 
 ---
 
-## [4.0.0-beta.0] — unreleased
+## [4.0.0] — unreleased
 
-The first beta of 4.0, on npm as `homebridge-warmup4ie-v2@beta`. Parts of it
-have not been tried on a real thermostat or account: they are listed at the end
-of this entry.
+Parts of this release have not been tried on a real thermostat or account: they
+are listed at the end of this entry.
 
 ### Changed (breaking): read this before upgrading
 

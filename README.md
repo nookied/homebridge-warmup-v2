@@ -57,12 +57,6 @@ To install straight from git instead of npm (e.g. to pin a specific commit):
 sudo npm install -g github:nookied/homebridge-warmup-v2#<sha>
 ```
 
-### The 4.0 beta
-
-4.0 is in beta. Install it with `sudo npm install -g homebridge-warmup4ie-v2@beta` and restart Homebridge. Read [Upgrading from 3.x](#upgrading-from-3x) first, expect rough edges, and please report them in [GitHub issues](https://github.com/nookied/homebridge-warmup-v2/issues).
-
-To go back: set held rooms to Auto and, if you turned the [Screen light](#screen-brightness) on, set `enableScreenBrightness` to `false` and restart Homebridge. Then run `sudo npm install -g homebridge-warmup4ie-v2@latest` and restart again. A scene saved in 4.0 from the tile of a room that was Off can carry a real temperature, such as 21 °C. In 3.x a scene that turns a room Off and carries a temperature can turn the heating on for `duration` minutes, so after going back, save such scenes again or delete them. After 4.0.0 is out, `beta` still points at the last beta, so move on with `@latest`.
-
 ## Configuration
 
 Add a platform entry to your Homebridge `config.json`:
@@ -304,12 +298,19 @@ Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstre
 - **A held temperature ends when Frost Protection is turned off**, as every room goes back to its schedule.
 - A temperature on its own, and Heat without one, can take a moment longer: the plugin first [asks Warmup](#when-the-plugin-asks-warmup-first) what the room is doing, and shows an error if it cannot.
 - Accessories, services and names are unchanged.
-- **Going back to 3.x does not release held rooms.** Set them to Auto first, or release them in the MyHeating app.
-- **After going back to 3.x, save scenes made from an Off tile again, or delete them.** A scene saved in 4.0 from the tile of a room that was Off can carry a real temperature, and in 3.x a scene that turns a room Off and carries a temperature can turn the heating on for `duration` minutes.
-- Going back to 3.x leaves the thermostats at their [screen brightness levels](#screen-brightness-levels). The two settings do nothing there.
-- 3.x does not remove the [Screen light](#screen-brightness). If you turned it on, set `enableScreenBrightness` to `false` and restart Homebridge before going back, or the lights stay and do nothing.
 
 To keep temperature changes timed, set `"holdMode": "timed"`. Temperatures and modes then work as in 3.x, except that Off wins over a temperature sent with it, and Heat goes by what the room is doing now, not by the last poll. A scene with Heat or Auto that was saved in `permanent` mode from the tile of an Off room then starts an override at the number it recorded. The other fixes apply in both modes; see the [CHANGELOG](CHANGELOG.md).
+
+### Going back to 3.13.2
+
+First set held rooms to Auto, or release them later in the MyHeating app: going back does not release them. If you turned the [Screen light](#screen-brightness) on, set `enableScreenBrightness` to `false` and restart Homebridge, because 3.x does not remove the lights and they would stay, doing nothing. Then install the old version and restart Homebridge again:
+
+```bash
+sudo npm install -g homebridge-warmup4ie-v2@3.13.2
+```
+
+- **Save scenes made from an Off tile again, or delete them.** A scene saved in 4.0 from the tile of a room that was Off can carry a real temperature, such as 21 °C, and in 3.x a scene that turns a room Off and carries a temperature can turn the heating on for `duration` minutes.
+- The thermostats keep their [screen brightness levels](#screen-brightness-levels). The two settings do nothing in 3.x.
 
 ## Migration
 

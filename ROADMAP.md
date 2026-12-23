@@ -48,7 +48,7 @@ A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviou
 | Build permanent hold | Built; review and a check on real hardware to come |
 | Child lock fix | Built; a lock and unlock seen on a real thermostat |
 | Frost and Vacation notes, release text, check on a real host | After the build |
-| A beta, then 4.0 | A beta is agreed; the release workflow can publish one, not yet tried |
+| 4.0.0, with no beta | Agreed (decision 36); not yet tagged |
 
 **One release** ([decision 23](.agents/decisions.md)). 4.0 also holds: fixes for a failed start and for Frost Protection switched off when it is not on, screen brightness as an optional dimmable light, off by default, and two optional configuration levels for screen brightness, in use and in standby ([decisions 31 and 32](.agents/decisions.md)).
 
