@@ -18,7 +18,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-24) [the correction's brief](#leads-brief-of-queue-row-24s-correction) and [my read of it](#leads-read-of-queue-row-24s-correction)
 - [Lead's brief of queue row 31](#leads-brief-of-queue-row-31): both brightness levels from the configuration, [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-31), [my read](#leads-read-of-queue-row-31) [the correction's brief](#leads-brief-of-queue-row-31s-correction) and [my read of it](#leads-read-of-queue-row-31s-correction)
-- [Lead's brief of queue row 15](#leads-brief-of-queue-row-15): what the tile of an Off room shows, with [a question for the owner](#a-question-for-the-owner-on-row-15)
+- [Lead's brief of queue row 15](#leads-brief-of-queue-row-15): what the tile of an Off room shows, with [a question for the owner](#a-question-for-the-owner-on-row-15), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-15), [my read](#leads-read-of-queue-row-15) and [the correction's brief](#leads-brief-of-queue-row-15s-correction)
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
@@ -1953,7 +1953,7 @@ ROADMAP line 57 names this as open. It is the overseer's.
 
 ## Upgrade
 
-In `permanent` mode, Off tiles go from 5° to the comfort temperature at the first reading after the upgrade. Going back to 3.x brings the 5° back. Nothing is migrated.
+In `permanent` mode, Off tiles go from 5° to the comfort temperature at the first reading after the upgrade. Going back to 3.x brings the 5° back. Nothing is migrated. *Not complete: scenes saved from a 4.0 Off tile matter when going back, see [the correction](#leads-brief-of-queue-row-15s-correction).*
 
 ## Stop and report
 
@@ -1967,6 +1967,50 @@ The tests above, lint, smoke, the whole suite, and 3000 random runs. From the ow
 ## Read by
 
 A fresh Claude session, then my security read.
+
+---
+
+# Lead's sorting of the read of queue row 15
+
+A fresh session read `8bbd804` and accepted it, with findings:
+
+| Found | Goes to |
+|---|---|
+| 1. After going back to 3.x, a scene saved from a 4.0 Off tile can heat the room it turns off. In `timed` mode, Auto or Heat with the recorded number starts an override of it | Correction, points 1 and 2. Missing from my brief. Reproduced on 3.13.2: Off with 21° sends Off, then an override of 21° |
+| 2. The number a tile showed, sent back without a mode, counts as a choice | Not a fault. In an Off room it is kept for the next Heat (decision 6) and nothing heats. In a room on its schedule any temperature alone is held; there the old 5° was held too. My brief's line "not remembered until Heat holds it" leaves out a client that sends the number back. Whether one does is for row G, point 5 |
+| 3. Four sentences are not exact | Correction, points 3 and 4 |
+| 4. A room held at its minimum shows another temperature once it is Off | Not a fault: Heat never holds the minimum (decision 27), and the tile shows what Heat holds (34) |
+| 5. HomeKit's range is set only when a tile is set up, so after a maximum is raised in Warmup the tile can stop at the old one until a restart | Older than this row and not made worse by it. For the overseer: a row of its own, not needed for 4.0 |
+| 6. An automation that takes a target of 5° as a sign of Off no longer sees it | Correction, point 3 |
+| Builder: Heat sent with the tile's number holds that number, although the room was changed in the app within the last poll | Not a fault: a temperature sent with Heat is what was asked for. Whether a tap on Heat in the Home app sends one is not known: point 5 |
+
+# Lead's read of queue row 15
+
+Security read of `8bbd804`, built by Sonnet: **accepted.** The code needs no change. The [correction](#leads-brief-of-queue-row-15s-correction) is texts only.
+
+| Question | Found |
+|---|---|
+| Does it send anything, or change what is sent? | No. I ran 3000 random runs on the code before and after, with the same seeds. What was sent and when, what callers were told, what each room was left with, the kept temperatures, the history entries and the log are identical |
+| Can showing a number set it? | No. The plugin only reports the value, which does not reach the handler of a change |
+| Is there one rule for what Heat holds? | Yes. The tile asks `decide()`, whose code is unchanged |
+| Are other tiles untouched? | Yes: `timed` mode, Frost Protection, Vacation and every room that is not Off |
+| Do the tests notice a slip? | I broke the change in seven ways, and all seven were noticed |
+
+The gate: 914 passed, 5 skipped, lint and smoke green.
+
+**Not verified:** a real Home app, and what it sends when Heat is tapped on an Off tile.
+
+# Lead's brief of queue row 15's correction
+
+Small, texts and comments only: README, CHANGELOG, `QA_TESTS.md`, and comments in `src/index.js` and `src/lib/hold.js`. No line of code changes.
+
+1. **Going back to 3.x.** README ("The 4.0 beta" and "Upgrading from 3.x") and the "Going back" item of the CHANGELOG say: a scene saved in 4.0 from the tile of an Off room carries a real temperature. In 3.x a scene that turns the room Off and carries a temperature can turn the heating on for `duration` minutes. Save such scenes again after going back, or delete them.
+2. **Changing to `timed`.** README, where it tells how to keep changes timed: a scene with Heat or Auto that was saved from such a tile starts an override at the number it recorded.
+3. **README, "Nothing heats differently".** Say instead that the room stays Off, that a scene with Heat saved from the tile holds the number it recorded, and that an automation which took a target of 5° as a sign of Off should look at the mode.
+4. **What is recorded and raised.** The Eve history records Warmup's target raised to the room's minimum, as before: 5° where Warmup says 0. CHANGELOG and the comment in `pushRoomState` say that. The comment in `decide()` does not claim that the plugin raised every minimum a tile shows, as Warmup can report the minimum itself.
+5. **`QA_TESTS.md`, two notes for the log:** when only Heat is tapped on an Off tile, whether a temperature arrives too; and in the item on the Off scene, how far apart the two arrive, and whether the scene's number is on the tile afterwards.
+
+**Evidence owed:** lint and the whole suite. **Read by** the overseer. I do not read it again unless code changes.
 
 ---
 
