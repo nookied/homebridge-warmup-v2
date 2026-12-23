@@ -7,7 +7,7 @@ This package is a maintained fork of [`homebridge-warmup4ie`](https://github.com
 
 ---
 
-## [4.0.0] — unreleased
+## [4.0.0] — 2026-12-23
 
 Parts of this release have not been tried on a real thermostat or account: they
 are listed at the end of this entry.

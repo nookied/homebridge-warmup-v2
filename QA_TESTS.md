@@ -308,9 +308,8 @@ M8: labelled secondary temperature reading. Released SHA to follow.
   Pi to 3.13.0:
 
   ```
-  [WarmUP] Thermostat temperature is the air reading for: Room Left Upstairs,
-           Dormitorio Suite, WC Downstairs, Upstairs, Living Room Downstairs,
-           Room Right Upstairs
+  [WarmUP] Thermostat temperature is the air reading for: Room 1, Room 2,
+           Room 3, Room 4, Room 5, Room 6
   ```
 
   Both branches behaved correctly: `heatingTarget` was read from all six live
