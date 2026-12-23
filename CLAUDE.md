@@ -433,7 +433,9 @@ UI button, or `kill <child-pid>` — makes the parent respawn it from the config
 the parent already holds in memory. The file is never re-read, so the edit
 silently does nothing. Use `sudo systemctl restart homebridge` when testing
 config-driven behaviour on a real host; this wasted a full round of
-measurements during v3.12.1 QA.
+measurements during v3.12.1 QA. On 2026-12-23 a restart of the child bridge
+after saving in the web page did read a new setting, so check the log rather
+than assume either way.
 
 ## Development workflow
 
