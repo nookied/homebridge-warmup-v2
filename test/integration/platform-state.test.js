@@ -2422,7 +2422,7 @@ describe('warmup4ie dynamic platform', () => {
           await advance(REFRESH_AFTER_WRITE_MS);
           // One reading to decide on, and the read-back.
           expect(clients[0].getStatus).toHaveBeenCalledTimes(2);
-          expect(setpoint.updateValue).toHaveBeenLastCalledWith(5);
+          expect(setpoint.updateValue).toHaveBeenLastCalledWith(runMode === 'off' ? 22 : 5);
 
           await choose(platform, HEAT);
           expect(sent).toEqual(['hold 22']);
@@ -3267,6 +3267,188 @@ describe('warmup4ie dynamic platform', () => {
 
           expect(sent).toEqual(withNewer);
           expect(outcomes).toEqual([ACCEPTED, ACCEPTED, ACCEPTED]);
+        });
+      });
+
+      // Warmup reports a target of 0 for an Off room.
+      describe('the tile of a room that is Off', () => {
+        const OFF_ROOM = { runMode: 'off', targetTemp: 0 };
+        // Every temperature put on the room's tile, in order.
+        const tileOf = (platform) => setpointOf(platform, FIRST).updateValue;
+        const shownOn = (platform) => tileOf(platform).mock.calls.at(-1)[0];
+
+        test.each([
+          { what: 'the last chosen temperature', kept: { chosenTemp: 220 }, fields: {}, shows: 22 },
+          { what: 'the comfort temperature, with none chosen', kept: {}, fields: {}, shows: 20 },
+          { what: 'it even with no target from Warmup', kept: {}, fields: { targetTemp: null }, shows: 20 }
+        ])('shows $what, from the first reading', async ({ kept, fields, shows }) => {
+          const platform = new PlatformCtor(fakeLog(), { username: 'one@example.com', password: 'p' }, api);
+          const cached = new FakePlatformAccessory('Room', `UUID(warmup4ie:${FIRST})`);
+          Object.assign(cached.context, kept);
+          platform.configureAccessory(cached);
+          api.emit('didFinishLaunching');
+          reports(FIRST, { ...OFF_ROOM, comfortTemp: 200, ...fields });
+          await flush();
+
+          expect(tileOf(platform).mock.calls).toEqual([[shows]]);
+          expect(cached.context.chosenTemp).toBe(kept.chosenTemp);
+        });
+
+        test.each([
+          { what: 'no chosen or comfort temperature', comfortTemp: null },
+          { what: 'a comfort temperature at the minimum', comfortTemp: 50 }
+        ])('guard: with $what it shows the minimum, and logs nothing', async ({ comfortTemp }) => {
+          const platform = await launchedOn({ ...OFF_ROOM, comfortTemp });
+          const said = [platform.log.info, platform.log.error, platform.log.debug];
+          said.forEach((level) => level.mockClear());
+          tileOf(platform).mockClear();
+
+          await tick(platform);
+
+          expect(tileOf(platform).mock.calls).toEqual([[5]]);
+          said.forEach((level) => expect(level).not.toHaveBeenCalled());
+          expect(platform.log.warn).not.toHaveBeenCalled();
+        });
+
+        test('a chosen temperature that a raised minimum has put out of range is not shown', async () => {
+          const platform = await launchedOn({ runMode: 'fixed', targetTemp: 220 });
+          await nowReports(platform, { ...OFF_ROOM, minTemp: 230, comfortTemp: 250 });
+
+          expect(shownOn(platform)).toBe(25);
+          expect(accessoryFor(platform, FIRST).context.chosenTemp).toBe(220);
+        });
+
+        test('a held room turned Off from HomeKit goes on showing the held temperature', async () => {
+          const platform = await launchedOn({ runMode: 'fixed', targetTemp: 220 });
+          tileOf(platform).mockClear();
+
+          await choose(platform, OFF);
+          reports(FIRST, { ...OFF_ROOM, comfortTemp: 200 });
+          await advance(SECOND_REFRESH_AFTER_WRITE_MS);
+
+          expect(tileOf(platform).mock.calls).toEqual([[22], [22]]);
+        });
+
+        test('a held room turned Off in the app goes on showing the held temperature', async () => {
+          const platform = await launchedOn({ runMode: 'fixed', targetTemp: 220 });
+          tileOf(platform).mockClear();
+
+          await nowReports(platform, OFF_ROOM);
+
+          expect(tileOf(platform).mock.calls).toEqual([[22]]);
+        });
+
+        test('a temperature alone stays on the tile after both read-backs', async () => {
+          const platform = await launchedOn(OFF_ROOM);
+          const sent = recordWrites();
+          tileOf(platform).mockClear();
+
+          const written = set(platform, 22);
+          await settle();
+          await written;
+          await advance(SECOND_REFRESH_AFTER_WRITE_MS);
+
+          expect(sent).toEqual([]);
+          expect(tileOf(platform).mock.calls).toEqual([[22], [22]]);
+        });
+
+        test('after the minimum, sent alone, the tile goes back to what Heat would hold', async () => {
+          const platform = await launchedOn(OFF_ROOM);
+          tileOf(platform).mockClear();
+
+          const written = set(platform, 5);
+          await settle();
+          await written;
+          await advance(REFRESH_AFTER_WRITE_MS);
+
+          expect(tileOf(platform).mock.calls).toEqual([[20]]);
+        });
+
+        test.each(ORDERS)('after Off with a temperature (%s) the tile goes back to the earlier one', async (order) => {
+          const platform = await launchedOn({ runMode: 'fixed', targetTemp: 220 });
+          tileOf(platform).mockClear();
+
+          const written = Promise.all(both(platform, order, OFF, 25));
+          reports(FIRST, { ...OFF_ROOM, comfortTemp: 200 });
+          await settle();
+          await written;
+          await advance(REFRESH_AFTER_WRITE_MS);
+
+          expect(tileOf(platform).mock.calls).toEqual([[22]]);
+        });
+
+        // A scene saved from the tile sends Heat with the number it showed.
+        test.each(ORDERS)('Heat with the temperature the tile showed (%s) holds it', async (order) => {
+          const platform = await launchedOn({ runMode: 'fixed', targetTemp: 220 });
+          await nowReports(platform, OFF_ROOM);
+          const saved = shownOn(platform);
+          const sent = recordWrites();
+          const later = set(platform, 25);              // chosen since
+          await settle();
+          await later;
+
+          const written = Promise.all(both(platform, order, HEAT, saved));
+          await settle();
+          await written;
+
+          expect(saved).toBe(22);
+          expect(sent).toEqual(['hold 22']);
+        });
+
+        test.each(ORDERS)('guard: Heat with 5° (%s) still holds the chosen temperature', async (order) => {
+          const platform = await launchedOn({ runMode: 'fixed', targetTemp: 220 });
+          await nowReports(platform, OFF_ROOM);
+          const sent = recordWrites();
+
+          const written = Promise.all(both(platform, order, HEAT, 5));
+          await settle();
+          await written;
+
+          expect(sent).toEqual(['hold 22']);
+        });
+
+        test('guard: in timed mode it shows the minimum', async () => {
+          holdMode = 'timed';
+          const platform = await launchedOn({ runMode: 'fixed', targetTemp: 220 });
+
+          await nowReports(platform, OFF_ROOM);
+
+          expect(shownOn(platform)).toBe(5);
+        });
+
+        test.each([
+          { runMode: 'anti_frost', targetTemp: 50, shows: 5 },
+          { runMode: 'anti_frost', targetTemp: 0, shows: 5 },
+          { runMode: 'holiday', targetTemp: 150, shows: 15 },
+          { runMode: 'holiday', targetTemp: 0, shows: 5 }
+        ])('guard: $runMode with a target of $targetTemp shows $shows°', async ({ runMode, targetTemp, shows }) => {
+          const platform = await launchedOn({ runMode: 'fixed', targetTemp: 220 });
+
+          await nowReports(platform, { runMode, targetTemp });
+
+          expect(shownOn(platform)).toBe(shows);
+        });
+
+        test('guard: only the tile changes: nothing is sent, kept or recorded differently', async () => {
+          const platform = await launchedOn(OFF_ROOM);
+          const accessory = accessoryFor(platform, FIRST);
+          const sent = recordWrites();
+
+          await tick(platform);
+
+          expect(sent).toEqual([]);
+          expect(accessory.context.room.targetTemp).toBe(0);
+          expect(accessory.context.chosenTemp).toBeUndefined();
+          expect(historyServices[0].addEntry).toHaveBeenLastCalledWith(expect.objectContaining({ setTemp: 5 }));
+        });
+
+        test('guard: with no target from Warmup there is still no history entry', async () => {
+          const platform = await launchedOn(OFF_ROOM);
+          historyServices[0].addEntry.mockClear();
+
+          await nowReports(platform, { runMode: 'off', targetTemp: null });
+
+          expect(historyServices[0].addEntry).not.toHaveBeenCalled();
         });
       });
     });

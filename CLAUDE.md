@@ -54,7 +54,7 @@ homebridge-warmup4ie-v2/
 │   │   ├── loadFakeGatoHistory()                Deferred fakegato require — skipped entirely by disableHistory
 │   │   ├── attachAccessoryServices(p, acc, room) Idempotent service setup (Information/Thermostat/TemperatureSensor/Lock/Screen light)
 │   │   ├── bindHandlers(p, acc)                  The .onSet handlers of a tile, for whichever services it has
-│   │   ├── pushRoomState(acc, room)              Updates HAP characteristics from a room snapshot
+│   │   ├── pushRoomState(acc, room, tileTarget)  Updates HAP characteristics from a room snapshot
 │   │   ├── showScreen(p, room, requestedAt)      Puts a reading's standby brightness on the Screen light
 │   │   ├── sendScreenLevels(p, rooms)            The screen levels of config.json, once to each room
 │   │   ├── updateAccessoryState(p, room)         Looks up acc by UUID, refreshes context.room + pushRoomState
@@ -79,6 +79,7 @@ homebridge-warmup4ie-v2/
 │   │   ├── secondaryReadingLabel(room)           "Floor"/"Air" from the device's own label
 │   │   ├── logSensorModes(platform, rooms)       Startup: says which reading each Thermostat shows
 │   │   ├── effectiveTargetTemp(room)             Clamps targetTemp to [minTemp, ∞)
+│   │   ├── tileTargetTemp(p, acc, room)          The tile's target: for an `off` room in `permanent` mode, what Heat would hold
 │   │   ├── asHapStatusError(err)                 Maps Warmup errors → HAP status codes
 │   │   └── uuidForRoom(roomId)                   api.hap.uuid.generate('warmup4ie:' + roomId)
 │   │
@@ -293,8 +294,8 @@ Evidence and sources: `docs/research/permanent-hold.md`. Table and brief:
 
 **Why:** in 3.x every HomeKit temperature change is a timed `deviceOverride`, so
 after `duration` minutes the room falls back to its schedule, showing Auto. The
-5 °C seen on tiles is the plugin's: an Off room reports a target of 0, which
-`effectiveTargetTemp` raises to the device minimum.
+5 °C that 3.x shows on an Off tile is the plugin's: an Off room reports a target
+of 0, which `effectiveTargetTemp` raises to the device minimum.
 
 **The setting:** `holdMode`, `permanent` (**the default**) or `timed` (3.x
 behaviour). It changes behaviour for existing users, hence a major.
@@ -320,6 +321,14 @@ behaviour). It changes behaviour for existing users, hence a major.
   an Off room, and by a reading that shows a hold and was requested at least 15 s
   after the last write to the room. Never the room's minimum. It survives Auto.
   The minimum or anything below it, sent alone to an Off room, is ignored.
+- **Off tile** (decision 34): for a room Warmup reports as `off`, in `permanent`
+  mode, the tile shows what `decide('heat', [], …)` would hold, worked out by
+  `tileTargetTemp` each time a reading is shown. With nothing to hold, under
+  Frost Protection or Vacation, and in `timed` mode, it shows Warmup's target
+  raised to the minimum. Only the tile differs: `context.room`, `chosenTemp` and
+  the Eve history are as before, and nothing is sent. The minimum still never
+  counts with Heat, as scenes saved before 4.0 carry it and a tile can still show
+  it.
 - **State:** a mode write Warmup accepted under 15 s ago counts, whatever a
   reading says; otherwise a reading requested for the decision (see "How it runs",
   point 7). With no mode reported, Heat still holds (`timed`: resumes the
@@ -368,7 +377,7 @@ result is finite** — an absent reading is skipped, not published as 0 °C.
 | HomeKit characteristic | Source | Notes |
 |---|---|---|
 | `Thermostat.CurrentTemperature` | `toCelsius(room.currentTemp)` | `minValue: -100, maxValue: 100`. Skipped when absent. |
-| `Thermostat.TargetTemperature` | `toCelsius(effectiveTargetTemp(room))` | Bounds from `room.minTemp/maxTemp`, but **only when the range is finite and min < max** — otherwise HomeKit's defaults are kept and a warning is logged. `effectiveTargetTemp` clamps up to `minTemp` (Warmup sometimes returns targets below the device floor) but returns `null` when there is no target, and refuses to clamp against an inverted range. |
+| `Thermostat.TargetTemperature` | `toCelsius(tileTargetTemp(platform, accessory, room))` | In `permanent` mode a room that is `off` shows what Heat would hold; every other case shows `effectiveTargetTemp(room)`, which is also what the Eve history records. Bounds from `room.minTemp/maxTemp`, but **only when the range is finite and min < max** — otherwise HomeKit's defaults are kept and a warning is logged. `effectiveTargetTemp` clamps up to `minTemp` (Warmup sometimes returns targets below the device floor) but returns `null` when there is no target, and refuses to clamp against an inverted range. |
 | `Thermostat.CurrentHeatingCoolingState` | `deriveCurrentHeatingState(room)` | Precedence: `hasThermostat === false → OFF`; `runMode === 'off' → OFF`; `parameters.outputStatus` (the real relay signal, since v3.4) → non-zero = HEAT; else the legacy `currentTemp < targetTemp` heuristic. Only 0/1 are ever emitted, though `validValues` is left at the HAP default — only the *Target* characteristic restricts it. |
 | `Thermostat.TargetHeatingCoolingState` | `deriveTargetHeatingState(room)` | `off/holiday/anti_frost → OFF`, `fixed/override → HEAT`, `schedule/gradual → AUTO`, default HEAT. `setProps({ validValues: [0, 1, 3] })` — no COOL. |
 | `Thermostat.StatusFault` | `deriveStatusFault(room)` | `GENERAL_FAULT` when any of `isFaultAir` / `isFaultFloor1` / `isFaultFloor2` is set. (v3.3) |

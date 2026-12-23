@@ -789,7 +789,7 @@ function updateAccessoryState(platform, room) {
 
 function showReading(platform, accessory, room) {
   accessory.context.room = room;
-  pushRoomState(accessory, room);
+  pushRoomState(accessory, room, tileTargetTemp(platform, accessory, room));
 }
 
 // A hold that a reading shows, set here or in the Warmup app, is the room's last
@@ -824,7 +824,8 @@ function showScreen(platform, room, requestedAt) {
     .updateValue(10 * (level || accessory.context.screenLevel || DEFAULT_SCREEN_LEVEL));
 }
 
-function pushRoomState(accessory, room) {
+// `tileTarget` is the target temperature for the tile, in tenths.
+function pushRoomState(accessory, room, tileTarget) {
   const thermo = accessory.getService(Service.Thermostat);
   // `temp` is optional — when `disableAirSensor` is set, the standalone
   // TemperatureSensor service is intentionally absent. Treat its writes
@@ -833,12 +834,13 @@ function pushRoomState(accessory, room) {
   if (!thermo) return;
 
   const currentTempC = toCelsius(room.currentTemp);
+  // Warmup's own target, which the Eve history records whatever the tile shows.
   const setTempC = toCelsius(effectiveTargetTemp(room));
   const heatingState = deriveCurrentHeatingState(room);
 
   // Skip rather than push NaN: HAP rejects non-finite values outright, and a
   // substituted 0 °C would show in HomeKit as a genuine reading.
-  updateIfFinite(thermo, Characteristic.TargetTemperature, setTempC);
+  updateIfFinite(thermo, Characteristic.TargetTemperature, toCelsius(tileTarget));
   updateIfFinite(thermo, Characteristic.CurrentTemperature, currentTempC);
   thermo.getCharacteristic(Characteristic.CurrentHeatingCoolingState)
     .updateValue(heatingState);
@@ -1930,7 +1932,7 @@ function updateIfFinite(service, characteristic, value) {
 // (e.g. just after switching modes); HomeKit rejects values out of the
 // characteristic's [minTemp, maxTemp] range, so clamp.
 //
-// Returns `null` when there is no target to show. Clamping an absent target
+// Returns `null` when Warmup reports no target. Clamping an absent target
 // up to minTemp would put a confident "5 °C" on the tile that the device
 // never reported, and an inverted range (minTemp > maxTemp) would clamp a
 // perfectly good 21 °C up to 30 °C — so only clamp against a sane floor.
@@ -1940,6 +1942,18 @@ function effectiveTargetTemp(room) {
   const min = room.minTemp;
   if (!Number.isFinite(min) || (Number.isFinite(room.maxTemp) && min > room.maxTemp)) return target;
   return target > min ? target : min;
+}
+
+// The target temperature a tile shows, in tenths of °C. For an Off room in
+// `permanent` mode it is what Heat would hold, by the same decision. Otherwise,
+// and with nothing to hold, it is Warmup's own. It is only shown: nothing is
+// sent or remembered for it.
+function tileTargetTemp(platform, accessory, room) {
+  if (platform.holdMode === 'permanent' && room.runMode === 'off') {
+    const heat = decide('heat', [], roomFor(accessory, room, room.runMode));
+    if (heat.write === 'hold') return heat.temperature;
+  }
+  return effectiveTargetTemp(room);
 }
 
 // Say, once at startup, what each Thermostat's Current reading actually is.

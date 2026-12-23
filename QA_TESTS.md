@@ -138,6 +138,8 @@ Use the default `holdMode`, with Homebridge debug mode on, so the log shows each
 - [ ] **A hold above the room's temperature** → the floor heats, and the hold is still there after more than `duration` minutes. Note what the wall thermostat shows during it
 - [ ] **Tap to tile:** change a temperature → note how long until the Warmup app and the Home tile agree. The tile does not go back to the old value in the seconds after
 - [ ] **A held room set to Auto** → the tile shows the schedule's temperature within about 20 s
+- [ ] **An Off tile** → note its temperature, then tap Heat: the room is held at that temperature. With a comfort temperature set in Warmup, the number is not 5 °C
+- [ ] **A temperature set on an Off tile** → still on the tile 20 seconds later, and the room stays off
 - [ ] **Hold, restart, Off, Heat:** hold a temperature, restart Homebridge cleanly, tap Off, then Heat → the held temperature returns
 - [ ] **A room turned off in the Warmup app**, then given a temperature in Home within the next minute → it stays off. Repeat with Off set on the wall thermostat, which may take about a minute to reach Warmup, and note how soon the plugin sees it
 - [ ] **Countdown:** start an override of 15 minutes or more in the Warmup app → the time left, in an app that shows it, goes down. `node tools/probe-hold.js` (read-only, from a checkout) at once and ten minutes later shows whether Warmup's own number moves
@@ -147,7 +149,8 @@ Use the default `holdMode`, with Homebridge debug mode on, so the log shows each
 - [ ] **Off scene** that also carries a temperature → the room is off, and still off a minute later
 - [ ] **Scene with Heat and a temperature** → one hold at that temperature
 - [ ] **Scene with Auto and a temperature** → the schedule. If the two arrive apart, the temperature may start a hold: report it
-- [ ] **A scene with Heat, saved while an Off tile showed 5 °C** → the room is not held at 5 °C
+- [ ] **A scene with Heat, saved before 4.0 while an Off tile showed 5 °C** → the room is not held at 5 °C
+- [ ] **A scene with Heat saved from an Off tile** → the room is held at the number the tile showed, even after another temperature has been chosen for it
 - [ ] **Siri, "set to 21"** on an Off room → note what arrives. With a temperature alone the room stays off; with Heat as well it is held at 21
 
 **Frost Protection and Vacation — WHOLE HOUSE.** These change every room. Turning Frost Protection off returns every room to its schedule, held and Off rooms included, so Off rooms can start heating. Note each room's state first, and put it back afterwards.

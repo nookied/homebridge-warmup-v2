@@ -29,8 +29,10 @@ function isInRange(temperature, room) {
 }
 
 // Whether a temperature sent with Heat, or alone to an Off room, counts. At or
-// below the room's minimum it was not chosen: an Off tile shows the minimum, and
-// after a minimum is raised in Warmup, HomeKit can still send the old one.
+// below the room's minimum it was not chosen. A tile can still show the minimum
+// without anyone's choice (nothing to hold, `timed` mode, Frost Protection or
+// Vacation), a scene saved before 4.0 from an Off tile carries it, and after a
+// minimum is raised in Warmup, HomeKit can still send the old one.
 function isAboveMinimum(temperature, room) {
   return !(temperature <= room.minTemp);
 }
@@ -49,9 +51,9 @@ function decide(mode, temperatures, room) {
   if (mode === 'auto') return { write: 'schedule' };
 
   const state = roomState(room.runMode);
-  // An Off room shows its minimum only because the plugin raises Warmup's 0 to
-  // it, so that number coming back was not chosen by anyone. With Heat it counts
-  // in no room, as a scene saved while a tile showed Off sends both.
+  // The minimum coming back to an Off room is not taken as a choice: where a tile
+  // shows it, the plugin raised Warmup's number to it. With Heat it counts in no
+  // room, as a scene saved from such a tile sends both.
   const asked = temperatures
     .filter((temperature) => (mode !== 'heat' && state !== 'off') || isAboveMinimum(temperature, room))
     .at(-1);
@@ -65,7 +67,8 @@ function decide(mode, temperatures, room) {
   if (state === 'held') return { write: null };
 
   // `overrideTemp` outlives its override, so it counts only while one runs. The
-  // minimum is not a choice wherever it comes from: it is what an Off tile shows.
+  // minimum is not a choice wherever it comes from: a tile can show it, and a
+  // scene saved before 4.0 from an Off tile carries it.
   const chosen = [state === 'override' ? room.overrideTemp : null, room.chosenTemp, room.comfortTemp]
     .find((temperature) => isInRange(temperature, room) && temperature !== room.minTemp);
   return chosen === undefined

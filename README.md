@@ -175,7 +175,7 @@ What a temperature change does is set by `holdMode`.
 
 **`permanent`, the default.** The temperature is held: the room stays at it until you choose **Auto** (back to the schedule), **Off**, or another temperature. Turning [Frost Protection](#vacation-mode-and-frost-protection) off ends it too.
 
-- In a room that is **Off** — or under Frost Protection or Vacation, which HomeKit shows as Off — a temperature does not turn the heating on. It is kept for the next **Heat**. The room's minimum, or anything below it, is the exception: an Off room's tile shows the minimum without anyone having chosen it, so it is ignored there.
+- In a room that is **Off** — or under Frost Protection or Vacation, which HomeKit shows as Off — a temperature does not turn the heating on. It is kept for the next **Heat**. The tile of a room that is Off shows the temperature Heat would hold, so a temperature set there stays on it; under Frost Protection or Vacation the tile goes back to the temperature Warmup reports. The room's minimum, or anything below it, is the exception and is ignored there: a tile can show the minimum, and a scene saved before 4.0 can carry it, without anyone having chosen it.
 - A temperature sent together with **Heat** is held, unless it is the room's minimum or below (see [Modes](#modes)).
 - A temperature sent together with **Off** or **Auto**, as a scene can do, is dropped (see [Modes](#modes)).
 
@@ -231,9 +231,11 @@ In `permanent` mode **Heat** holds the first of these that exists:
 3. the last temperature chosen for the room — held by the plugin, sent to it while it was Off, or seen held in the Warmup app;
 4. the room's comfort temperature in Warmup.
 
-The room's minimum, usually 5 °C, never counts as any of these: it is what an Off tile shows, so a scene saved while a tile showed Off would otherwise hold it. A temperature below it, sent with Heat, does not count either: after a minimum is raised in Warmup, HomeKit can still send the old one. Set on its own in a heated room, the minimum is held like any other temperature.
+The room's minimum, usually 5 °C, never counts as any of these: a scene saved before 4.0 while a tile showed Off sends it with Heat, and a tile can still show it, so it would be held without anyone having chosen it. A temperature below it, sent with Heat, does not count either: after a minimum is raised in Warmup, HomeKit can still send the old one. Set on its own in a heated room, the minimum is held like any other temperature.
 
 If none of them is inside the room's temperature range and above its minimum, Heat resumes the schedule and the log says why. The last chosen temperature is saved with Homebridge's accessory cache; after a crash, or if the cache is cleared, Heat may hold an older one or the comfort temperature.
+
+In `permanent` mode **the tile of a room that is Off** shows the temperature Heat would hold, in the order above. The room still shows Off and nothing heats. A scene saved from that tile records the number: with Heat it holds that temperature, even after another has been chosen for the room. A tile is as old as the last reading, so after a change in the Warmup app, Heat on its own may hold a newer temperature than the tile shows. With nothing to hold, under Frost Protection or Vacation, and in `timed` mode, the tile shows the temperature Warmup reports, raised to the room's minimum if it is lower.
 
 **Off** wins over a temperature sent with it: a temperature still waiting to be sent when Off arrives is dropped. So is one that arrives within 300 ms after Off, unless Heat or Auto has been chosen again. In `permanent` mode **Auto** drops temperatures the same way.
 
@@ -297,6 +299,7 @@ Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstre
 - A temperature set in HomeKit stays until Auto, Off or another temperature. `duration` no longer has any effect.
 - **A temperature alone no longer heats a room that is Off.** It is kept for the next Heat (the room's minimum or below is ignored), so add Heat to any scene or automation that relied on the temperature alone.
 - **Heat no longer resumes the schedule** — use Auto for that. In a room where nothing has been chosen yet, Heat holds the room's comfort temperature, if it has a usable one.
+- The tile of a room that is Off shows the temperature Heat would hold, instead of the room's minimum, usually 5 °C. Nothing heats differently.
 - An override already running is left to finish on its own timer, unless you change the room: Heat turns it into a held temperature.
 - **A held temperature ends when Frost Protection is turned off**, as every room goes back to its schedule.
 - A temperature on its own, and Heat without one, can take a moment longer: the plugin first [asks Warmup](#when-the-plugin-asks-warmup-first) what the room is doing, and shows an error if it cannot.

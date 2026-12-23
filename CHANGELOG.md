@@ -48,6 +48,13 @@ of this entry.
   temperature. Nor is anything below it that arrives with Heat, which HomeKit can
   still send after a minimum is raised in Warmup. The room query now also asks
   for the room's comfort temperature.
+- **In `permanent` mode, the tile of a room that is Off shows the temperature
+  Heat would hold**, instead of the room's minimum, usually 5 °C. The room still
+  shows Off and nothing heats. A temperature set on such a tile now stays on it,
+  and a scene saved from the tile records the number shown. With nothing to hold,
+  and under Frost Protection or Vacation, the tile shows what it did before, as
+  it does in `timed` mode, which is unchanged. The Eve history goes on recording
+  the target Warmup reports.
 - **In `permanent` mode, Auto drops a temperature sent with it**, as Off does,
   and Heat with a temperature is one request to Warmup, a permanent hold.
 - **The plugin asks Warmup what a room is doing before it acts on it:** in
@@ -188,6 +195,7 @@ of this entry.
   room meanwhile, and what a held room returns to after Vacation.
 - **Scenes and Siri:** what they send, and whether a scene arrives as one
   request.
+- **The tile of a room that is Off:** how the Home app shows its temperature.
 - **Times:** how long a change takes from tap to tile, and that a held room set
   to Auto shows the schedule's temperature within about 20 seconds.
 - A room turned off in the Warmup app and then given a temperature in Home; a

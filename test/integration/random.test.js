@@ -6,7 +6,7 @@
 // RANDOM_RUNS sets how many runs, RANDOM_SEED runs one of them alone.
 
 const { SimulatedWarmup } = require('../simulated-warmup');
-const { runPlugin } = require('../simulated-homebridge');
+const { runPlugin, Characteristic } = require('../simulated-homebridge');
 
 const RUNS = Number(process.env.RANDOM_RUNS) || 1000;
 const FIRST = 100001;
@@ -238,6 +238,28 @@ async function run(seed) {
   const count = 8 + Math.floor(random() * 10);
   for (let step = 0; step < count; step++) await actions[pick(weighted)]();
   await advance(200000);
+
+  // In permanent mode the tile of an Off room shows what Heat would hold. Nothing
+  // queued may go wrong now, and a poll goes by first, as a tile is as old as the
+  // last reading. Then each such room is asked for Heat.
+  const offRooms = () => (holdMode === 'permanent' ? ids.filter((id) => warmup.room(id).runMode === 'off') : []);
+  if (offRooms().length) {
+    trouble.length = 0;
+    warmup._once.clear();
+    await advance(60000);
+    const tiles = offRooms().map((id) => [id, plugin.thermostat(id, Characteristic.TargetTemperature).value]);
+    tiles.forEach(([id, shown]) => {
+      askMode(id, 'heat');
+      call(`${short(id)}: heat, its tile showing ${shown}°`, plugin.mode(id, MODES.heat));
+    });
+    await advance(20000);
+    tiles.forEach(([id, shown]) => {
+      const { runMode, fixedTemp } = warmup.room(id);
+      if (runMode !== 'fixed' || fixedTemp !== Math.round(shown * 10)) {
+        problems.push(`the tile of ${short(id)} showed ${shown}°, and Heat left it ${runMode} at ${fixedTemp / 10}°`);
+      }
+    });
+  }
 
   if (settled !== written) problems.push(`${written - settled} callers were never answered`);
   const { platform } = plugin;
