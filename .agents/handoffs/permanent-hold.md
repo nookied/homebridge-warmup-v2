@@ -16,7 +16,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's sorting](#leads-sorting-of-the-read-of-the-countdown-and-the-correction) of the read of the countdown and the correction, [the last correction's brief](#leads-brief-of-the-last-correction) and [my read of it](#leads-read-of-the-last-correction)
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-24) [the correction's brief](#leads-brief-of-queue-row-24s-correction) and [my read of it](#leads-read-of-queue-row-24s-correction)
-- [Lead's brief of queue row 31](#leads-brief-of-queue-row-31): both brightness levels from the configuration
+- [Lead's brief of queue row 31](#leads-brief-of-queue-row-31): both brightness levels from the configuration, [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-31), [my read](#leads-read-of-queue-row-31) and [the correction's brief](#leads-brief-of-queue-row-31s-correction)
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
@@ -1652,11 +1652,62 @@ The tests and the gate. On one thermostat: each level reaches the screen, and a 
 
 ## Accepted
 
-If Warmup hangs, an Off in the same room can wait behind both levels, as behind any two changes. It can happen only at a start that has a level to send.
+If Warmup hangs, an Off in the same room can wait behind both levels, about 40 s, as behind any two changes. The Frost Protection and Vacation switches wait for every room, so for them one hanging room is enough. It can happen only when a level is being sent: at a start that has one due, or when a room is added.
 
 ## Read by
 
 A fresh Claude session reads the diff. Then my security read: points 1 to 5 and 7.
+
+# Lead's sorting of the read of queue row 31
+
+A fresh session read `4b342eb` and accepted it, with nine findings:
+
+| Found | Goes to |
+|---|---|
+| 1. A failed send leaves the previous level remembered. 3 accepted, 9 sent but its answer lost, 3 set again: nothing is sent, and the room stays at 9 | Correction, point 1. A fault of my brief, point 2: after a failed send nobody knows what the screen has |
+| 2. Moving the plugin into a child bridge sends both levels again | Correction, texts. The plugin remembers with the tile, and there the tile is new |
+| 3. A room first listed without a thermostat gets nothing when one is paired, until the next start | Correction, texts. The behaviour stays |
+| 4. A room missing from one reading and back in the next is sent both levels again | Texts, with 2. The tile is new there too, which is older than this row and costs more than a brightness |
+| 5. "0 is blank, and wakes on touch" was seen on one thermostat only; nothing shows that the app offers brightness | Correction, texts. That the settings are untried stays out of the form: the README and the CHANGELOG say it, and the check comes before the release |
+| 6. 3.13.2 keeps the remembered levels, so going back and returning with the same levels sends nothing | Not a fault. The thermostats still have those levels, or one set since, which stays |
+| 7. An Off and the Frost Protection switch waited 40 s behind two hanging levels | Accepted. The brief now names the switches too |
+| 8. Counting the level in use against the light's entry is not caught by a test | Correction, point 2. The other two need none: one cannot be reached, one is harmless |
+| 9. The roadmap describes the brightness of 4.0 as the light only | The overseer's file |
+
+# Lead's read of queue row 31
+
+Security read of points 1 to 5 and 7 in `4b342eb`, built by Sonnet: **accepted, with the [correction](#leads-brief-of-queue-row-31s-correction) before 4.0.**
+
+| Question | Found |
+|---|---|
+| Can it reach the whole house, or another setting of the thermostat? | No. The room id is checked and declared as required, and each document names one brightness |
+| Can it change the heating? | No. It records no mode and holds back no reading. It can only make another change wait, see "Accepted" in the brief |
+| Can it send a level again and again? | No. No poll sends one, and each accepted level is saved at once. A failing one goes once per start |
+| Does anything change for someone who sets neither? | No. The room query is the one of `471f640`, and nothing is sent |
+
+**What I ran,** offline, on scratch copies: the gate (874 passed, 5 skipped, lint and smoke green); 2000 random runs of its own seeds, each starting with both levels set, three in four with the first send slow, refused or lost: none flagged; nine sequences of my own over restarts and power cuts, which showed finding 1 and nothing else; fifteen guards taken out one at a time, thirteen noticed. The two others are finding 8's: the own entry, and the check at its turn that a level is still due, which nothing can reach today.
+
+**Not verified:** anything live. The document for the level in use has not been sent to Warmup in this form.
+
+# Lead's brief of queue row 31's correction
+
+Small. `src/index.js`, `test/integration/screen-levels.test.js`, `config.schema.json`, README, CLAUDE.md, CHANGELOG.
+
+1. **A level being replaced is forgotten before the new one is sent, and that is saved first.** At its turn, once it is certain that the level goes out: if the room has a remembered level for that setting, delete it, save the tile, then send. An accepted send remembers the new level, as now. A failed one leaves nothing remembered, so whatever the setting holds at the next start is sent. A first level is still saved once. A level dropped at its turn forgets nothing.
+2. **Texts:**
+   - README: the plugin remembers the levels with the tile, so they are sent again when the tile is new: after the accessory cache is cleared, after the plugin is moved into or out of a child bridge, or when a room disappears from Warmup and comes back.
+   - README: a room added while the plugin runs gets the levels if it has a thermostat by then, otherwise at the next start after one is paired.
+   - README and CHANGELOG: a level set later "on a thermostat or from the light" stays, without naming the app.
+   - README, CHANGELOG, `config.schema.json` and CLAUDE.md: 0 was blank and woke on touch on the one thermostat tried.
+   - CLAUDE.md: point 1.
+
+**Tests.** Shown failing first, for both settings: 3 accepted, 9 refused or its answer lost, then 3 set again sends 3; the same with a power cut after the failed send. Passing on the old code, so shown to fail with the guard taken out: while a level in use waits on a slow answer, a poll still shows a new standby level on the light. No existing test changes.
+
+**What it means for a user:** 3 set again after a refused 9 is sent, over a level set on the thermostat since. That is a change of the setting, so decisions 31 and 32 hold.
+
+**Tried** on a scratch copy: point 1 mends the case for both settings, with a power cut too, and no existing test changes.
+
+**Read by** the session that read row 31: the diff only. I read point 1.
 
 ---
 
