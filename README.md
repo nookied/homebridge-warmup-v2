@@ -175,7 +175,7 @@ What a temperature change does is set by `holdMode`.
 
 **`permanent`, the default.** The temperature is held: the room stays at it until you choose **Auto** (back to the schedule), **Off**, or another temperature. Turning [Frost Protection](#vacation-mode-and-frost-protection) off ends it too.
 
-- In a room that is **Off** — or under Frost Protection or Vacation, which HomeKit shows as Off — a temperature does not turn the heating on. It is kept for the next **Heat**. The tile of a room that is Off shows the temperature Heat would hold, so a temperature set there stays on it; under Frost Protection or Vacation the tile goes back to the temperature Warmup reports. The room's minimum, or anything below it, is the exception and is ignored there: a tile can show the minimum, and a scene saved before 4.0 can carry it, without anyone having chosen it.
+- In a room that is **Off** — or under Frost Protection or Vacation, which HomeKit shows as Off — a temperature does not turn the heating on. It is kept for the next **Heat**. The tile of a room that is Off shows the temperature Heat would hold, so a temperature set there stays on it; under Frost Protection or Vacation the tile goes back to the temperature Warmup reports, raised to the room's minimum. The room's minimum, or anything below it, is the exception and is ignored there: a tile can show the minimum, and a scene saved before 4.0 can carry it, without anyone having chosen it.
 - A temperature sent together with **Heat** is held, unless it is the room's minimum or below (see [Modes](#modes)).
 - A temperature sent together with **Off** or **Auto**, as a scene can do, is dropped (see [Modes](#modes)).
 
