@@ -18,6 +18,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's brief of queue row 30](#leads-brief-of-queue-row-30): the Vacation temperature, dropped from 4.0
 - [Lead's brief of queue row 24](#leads-brief-of-queue-row-24): standby brightness, [my read](#leads-read-of-queue-row-24), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-24) [the correction's brief](#leads-brief-of-queue-row-24s-correction) and [my read of it](#leads-read-of-queue-row-24s-correction)
 - [Lead's brief of queue row 31](#leads-brief-of-queue-row-31): both brightness levels from the configuration, [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-31), [my read](#leads-read-of-queue-row-31) [the correction's brief](#leads-brief-of-queue-row-31s-correction) and [my read of it](#leads-read-of-queue-row-31s-correction)
+- [Lead's brief of queue row 15](#leads-brief-of-queue-row-15): what the tile of an Off room shows, with [a question for the owner](#a-question-for-the-owner-on-row-15)
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
@@ -1872,6 +1873,100 @@ Read of point 1 in `f509cc1`, built by Sonnet: **accepted, nothing to change.** 
 - **Known limit:** Homebridge 2.6.0 can put a save off by up to a second. A power cut in that second leaves the old level on disk. It matters only if the setting is also put back before the next start.
 
 **Not verified:** anything live.
+
+---
+
+# Lead's brief of queue row 15
+
+The tile of a room that is Off shows the temperature that Heat would hold ([decision 34](../decisions.md)). Read at `5dfbea2`.
+
+## Today
+
+Warmup reports a target of 0 for an Off room. `effectiveTargetTemp` raises it to the room's minimum, so the tile shows 5°. Heat then holds something else: the last chosen temperature, or the comfort temperature.
+
+## Files
+
+`src/index.js`, the comments in `src/lib/hold.js`, `test/integration/platform-state.test.js`, `test/integration/random.test.js`, README, CHANGELOG, CLAUDE.md, `QA_TESTS.md`.
+
+## Held to
+
+1. **One rule, not two.** For a room Warmup reports as `off`, in `permanent` mode, the tile shows what `decide('heat', [], room)` would hold, with the room built by `roomFor`. The order of the chosen temperature is not written a second time.
+2. **Nothing to hold: as today.** Without a usable chosen or comfort temperature the tile shows the room's minimum, and Heat resumes the schedule. Working out what to show logs nothing.
+3. **`timed` mode: as today.** Heat holds nothing there.
+4. **Only `off`.** A room under Frost Protection or Vacation shows what it shows today, [unless the owner picks otherwise](#a-question-for-the-owner-on-row-15).
+5. **Only the tile changes.** The number is worked out when it is shown. `context.room` keeps what Warmup reported, nothing is remembered because it was shown, and nothing is sent. The Eve history goes on recording Warmup's own target: a line at 21° beside a room that is not heating would look like a fault.
+6. **`decide()` does not change.**
+
+## What follows from it
+
+| Case | The tile |
+|---|---|
+| First start, nothing remembered | The comfort temperature, from the first reading. It is not remembered until Heat holds it |
+| A temperature alone, sent to an Off room | It stays on the tile. Today the tile goes back to 5° after about 2 s |
+| The minimum or below, sent alone to an Off room | Ignored, and the tile returns to the temperature Heat would hold |
+| A held room turned Off | Goes on showing the held temperature |
+| Off with a temperature | The temperature is dropped, and the tile returns to the earlier one |
+| Warmup reports no target for an Off room | The temperature Heat would hold. Today nothing is written |
+
+**Decisions 19 and 27 stay as they are.** The minimum still never counts with Heat. The reason is now narrower: scenes saved before 4.0 carry it, and a tile still shows it in points 2 to 4. The comments and the README give that reason instead of "an Off tile shows the minimum".
+
+**A scene saved from an Off tile** keeps the number it recorded, as the owner was told. With Heat it holds that number, also after another temperature has been chosen for the room.
+
+**One known limit:** a tile is as old as the last reading. If the room was changed in the Warmup app since, Heat goes by the newer reading.
+
+## A question for the owner on row 15
+
+**What should a tile show while Frost Protection or Vacation is on?** HomeKit shows those rooms as Off too. The owner was asked about rooms that are Off, and these two were not mentioned.
+
+| | While it is on | For and against |
+|---|---|---|
+| **A (recommended)** | As today: the temperature Warmup reports, such as 5°, or 15° for a vacation set to that in the Warmup app | It is the temperature Warmup keeps the room at, and the room can be heating to it. But a temperature set on such a tile is kept for the next Heat while the tile goes back to the old number |
+| **B** | The temperature Heat would hold, as for Off | All tiles that say Off behave alike. But the tile no longer shows the vacation or frost temperature, and can show 21° while the room is heated to 5° |
+
+What Warmup reports under Frost Protection has not been seen on a real account. The build does not wait: it follows A, and B changes one condition, its tests and a sentence in each text.
+
+## Tests
+
+Shown to fail first, except where marked as a guard.
+
+1. An Off room shows the last chosen temperature; without one, the comfort temperature.
+2. *Guard:* with neither, or with a comfort temperature at the minimum, it shows the minimum, and no warning is logged.
+3. A chosen temperature that a raised minimum has put out of range is not shown: the comfort temperature is.
+4. A held room turned Off: 5° is never written to the tile.
+5. A temperature alone to an Off room is still on the tile after both read-backs. The existing test "a temperature alone in a room in %s mode is kept for the next Heat, and nothing is sent" expects 5° in three modes. Only its `off` case changes, to 22°.
+6. Heat with the temperature the tile shows holds it. *Guard:* Heat with 5° still holds the chosen one.
+7. *Guards:* `timed` mode shows the minimum; `anti_frost` and `holiday` show what Warmup reports, 15° included; the history entry of an Off room has the same `setTemp` as before; `context.room.targetTemp` stays 0, and showing a temperature does not set `chosenTemp`.
+8. **A rule for the random runs:** at the end of a run in `permanent` mode, for each room Warmup has as `off`, note the tile's temperature, send Heat alone and check that this is what is held. Clear any trouble still queued first, and tell the test's own record of the Heat, as its other actions do.
+
+If any other existing test fails, stop and report it.
+
+**Tried on a scratch copy:** the change is a few lines. Of the existing tests only the one in point 5 fails. In 3000 random runs the rule held for all 788 Off rooms it checked, and it fails on today's code.
+
+## Texts
+
+- **README:** the Off item under "Temperature changes"; the paragraph on the minimum under "Modes", with what an Off tile shows; a line under "Upgrading from 3.x".
+- **CHANGELOG:** under "Changed" in the 4.0 entry, with `timed` mode named as unchanged. Not in the list to read before upgrading: nothing heats differently.
+- **CLAUDE.md:** the function list, "The 5 °C seen on tiles" in the 4.0 section, and the `TargetTemperature` row of the HomeKit mapping.
+- **`QA_TESTS.md`:** the item on a scene "saved while an Off tile showed 5 °C" is now about scenes saved before 4.0. New: an Off tile shows the temperature that Heat then holds; a temperature set on an Off tile stays there; a scene with Heat saved from an Off tile holds the number it showed.
+
+ROADMAP line 57 names this as open. It is the overseer's.
+
+## Upgrade
+
+In `permanent` mode, Off tiles go from 5° to the comfort temperature at the first reading after the upgrade. Going back to 3.x brings the 5° back. Nothing is migrated.
+
+## Stop and report
+
+- `decide()` or `hold.js` would need more than a changed comment.
+- Something other than the tile reads the shown temperature back and acts on it.
+
+## Evidence owed
+
+The tests above, lint, smoke, the whole suite, and 3000 random runs. From the owner at row G: a look at an Off tile in the Home app, and at one under Frost Protection.
+
+## Read by
+
+A fresh Claude session, then my security read.
 
 ---
 
