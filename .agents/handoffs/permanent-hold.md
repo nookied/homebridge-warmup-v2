@@ -20,6 +20,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's brief of queue row 31](#leads-brief-of-queue-row-31): both brightness levels from the configuration, [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-31), [my read](#leads-read-of-queue-row-31) [the correction's brief](#leads-brief-of-queue-row-31s-correction) and [my read of it](#leads-read-of-queue-row-31s-correction)
 - [Lead's brief of queue row 15](#leads-brief-of-queue-row-15): what the tile of an Off room shows, with [a question for the owner](#a-question-for-the-owner-on-row-15), [the sorting of the fresh read](#leads-sorting-of-the-read-of-queue-row-15), [my read](#leads-read-of-queue-row-15) and [the correction's brief](#leads-brief-of-queue-row-15s-correction)
 - [Lead's brief of row F](#leads-brief-of-row-f): release text and QA checklist
+- [Lead's read of the release](#leads-read-of-the-release): what blocks the tag, what is unproven, and [the texts to change](#texts-to-change-for-no-beta) for no beta
 - [Lead's brief of queue row 18](#leads-brief-of-queue-row-18): child lock (row E)
 - [Lead's sorting of queue row 19](#leads-sorting-of-queue-row-19), and [its brief](#leads-brief-of-queue-row-19): the countdown (row C2)
 - [The CTO's read](#the-ctos-read) and [the overseer's check](#overseers-check-of-the-ctos-read), with the owner's answers
@@ -2013,6 +2014,80 @@ Small, texts and comments only: README, CHANGELOG, `QA_TESTS.md`, and comments i
 **Evidence owed:** lint and the whole suite. **Read by** the overseer. I do not read it again unless code changes.
 
 ---
+
+# Lead's read of the release
+
+Security read of everything from `origin/main` (`3232791`) to `c7a2ebf`, on 2026-12-23, for a release straight to `latest` ([decision 36](../decisions.md)).
+
+**The code does not block the tag. Two things do:**
+
+1. **The release texts describe a beta.** One sentence would mislead: the README's way back to 3.x installs `@latest`, which will be 4.0.0. The changes are [listed below](#texts-to-change-for-no-beta).
+2. **Nobody has seen a held temperature heat a room, or last longer than `duration`.** This is what every upgrading install does by default. The longest hold on record was watched for a few minutes, below the room's temperature. A beta would have shown it. Without one, I advise seeing it once on the host before the tag: the first item of [QA section 5c](../../QA_TESTS.md#5c-new-in-40-what-only-a-real-host-can-show), one room, a little over an hour. Whether to wait for it is the owner's choice.
+
+## What was checked
+
+| Question | Result |
+|---|---|
+| Were the pieces ever tried together? | Not before this read. 1,020 random runs now have been, with the real client against the simulated Warmup: holds, scenes, both switches, the Screen light, both levels, the lock, rooms added and removed, changes from outside, failures and restarts, in both modes. None ended wrong. 420 of them used a stricter version of the check |
+| Would that check notice a fault? | Four of five faults put in on purpose were noticed. The fifth, showing old readings, was not; a test of its own shows it, and nine of the project's tests fail with it |
+| Upgrading from 3.13.2 | Simulated with rooms on schedule, Off, held and on an override: the same tiles and names, nothing sent, no warning. Only the Off tile's number changes, in `permanent` mode |
+| Going back to 3.13.2 | The same tiles, nothing sent, no errors. A held room stays held, as the texts say |
+| Package | 18 files, the same code as the folder. A dry run of `4.0.0` goes to `latest`. No private data, no notes or tools |
+| Publishing jobs | Unchanged since [row 17's correction](#leads-brief-of-queue-row-17s-correction). The three pins still match their versions. CI passed with them (`77b99d8`) |
+| Gate | Lint and smoke pass; 914 tests passed, 5 skipped. No known vulnerabilities, development tools included |
+| Live | The four read-only tests passed on the host at `54e047e`, as the overseer reports. The one that changes a room was skipped |
+| Private data in the public files | No email address, token, key or session link in the files. Two things are on GitHub already: two pushed commit messages carry session links (queue row 29), and an old entry in the QA_TESTS release log names real rooms, on `main` since before this release |
+
+**Limits.** The simulated Warmup does what we assume Warmup does. The simulated Homebridge is not HAP: this read did not run the plugin on a real Homebridge 1.6 or 2.x. Going by the build on the host, a real start works.
+
+## One finding across the pieces
+
+**Vacation Mode off is always sent, even with no room on Vacation.** Frost Protection off asks first; Vacation off does not. 3.13.2 did the same, but there a change lasted an hour, and now a hold is meant to stay. A morning scene that contains "Vacation Mode off" sends `cancelHoliday` for the whole house each time. What Warmup then does with held and Off rooms is unknown. If it returns them to their schedule, such a scene ends every hold and can start heating Off rooms.
+
+- It does not block the tag: the request is not new, and nothing shows that it does harm.
+- **Evidence owed, from the owner, whole house:** with no Vacation on, one room held and the others noted, turn Vacation Mode off from a scene and see whether any room changes. Put the rooms back if so.
+- If rooms change, Vacation off needs the same question first as Frost Protection off: a correction row, before the tag. If none do, nothing is needed.
+
+## What stays unproven on a real account
+
+| Unproven | What it could do to an upgrading user |
+|---|---|
+| A hold that heats, and lasts | The main feature would not do what the texts say. See point 2 at the top |
+| The room query on other accounts: it now asks everyone for `comfortTemp` | If Warmup refused the field, the plugin would find no rooms at all. Unlikely: the field is in the schema and works on the one account tried |
+| Whether a scene arrives as one request | Off with a temperature is covered up to 300 ms apart. Auto with a temperature that comes later could start a hold that stays |
+| The name `anti_frost` | The Frost Protection switch would go back to Off by itself, and after a restart its Off would send nothing. The texts say what to do |
+| What rooms do after Frost Protection or Vacation | Holds end, and Off rooms can start heating after Frost Protection off. The texts say so for Frost Protection |
+| Child lock, Screen light and levels on other models | The command may be ignored. The light and the levels are off by default, and the texts say it |
+
+## What going without a beta changes
+
+- **The first run of the publishing jobs is the real release.** If `publish` fails and the version is not on npm, no user is affected: follow the table in [CLAUDE.md](../../CLAUDE.md#release-maintainer).
+- **4.0.0 reaches everyone who updates, and cannot be replaced.** For a bad release the way out is 4.0.1. Until that is out, the owner can point new installs back with `npm dist-tag add homebridge-warmup4ie-v2@3.13.2 latest`, from a signed-in npm account. It does not move anyone who has updated. Not tried here.
+- **Nobody outside this account will have tried 4.0.** Other models, other accounts and other people's scenes come first with the release, so the CHANGELOG's list "Not yet seen on a real thermostat or account" has to stay, less whatever the host checks settle.
+
+## Texts to change for no beta
+
+| Where | Change |
+|---|---|
+| README, "The 4.0 beta" | Remove the section. Move its second paragraph to "Upgrading from 3.x" as the way back, with `@3.13.2` in place of `@latest`, and drop its last sentence, about the `beta` channel. The warnings about scenes and the Screen light are already in that section: say each once |
+| CHANGELOG, heading | `[4.0.0]`, dated the day of the tag |
+| CHANGELOG, intro | Not "the first beta", no `@beta`. Keep that parts have not been tried on a real thermostat or account, and where they are listed |
+| QA_TESTS, section 0 | Drop the note about a beta's heading |
+| QA_TESTS, section 5c | "before the final release" becomes "before the tag". Add the Vacation Mode check above |
+| QA_TESTS, section 8 | "After the tag": `latest` is `4.0.0`, there is no `beta`, the GitHub release is not marked "Pre-release", and the two switch tiles show `4.0.0` |
+| CLAUDE.md, "Beta releases" | Say that 4.0.0 goes out with `npm version major` and no beta. Keep the commands as the way to make a beta of a later version, without the 4.0 rows and the 4.0 heading advice |
+| ROADMAP, "A beta, then 4.0" | 4.0 directly |
+
+The workflow stays as it is: its beta handling does nothing for `4.0.0`, and a change would make the first run less proven.
+
+## Order up to the tag
+
+1. The texts, read by the overseer.
+2. The host checks: the hold that heats, and Vacation Mode off. The rest of section 5c as the owner chooses; what is not run stays in the CHANGELOG's list.
+3. The owner's choice on queue row 29, because the merge brings the two commit messages into `main`.
+4. The merge into `main`, and a green CI run there.
+5. The tag ruleset for `v*` in GitHub ([row 17](#leads-brief-of-queue-row-17)). GitHub lists none today.
+6. The CHANGELOG date, `npm version major`, and the owner's word for the tag.
 
 # The CTO's read
 
