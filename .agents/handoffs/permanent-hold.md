@@ -8,6 +8,7 @@ Queue row 2. Rests on [decision 1](../decisions.md), the [agreed design](../../C
 - [Lead's sorting of the re-read of row B](#leads-sorting-of-the-re-read-of-row-b), and [the correction's brief](#leads-brief-of-row-bs-correction): one record of unsent temperatures
 - [Lead's sorting of queue row 16](#leads-sorting-of-queue-row-16): changes still sent when Homebridge stops, with the owner's choice and [a brief](#leads-brief-of-queue-row-16)
 - [Lead's brief of queue row 13](#leads-brief-of-queue-row-13): a beta channel in the release workflow
+- [Lead's brief of queue row 17](#leads-brief-of-queue-row-17): publishing in a job of its own, and pinned actions
 - [Lead's brief of row A2](#leads-brief-of-row-a2): readings taken just after a write
 - [Lead's brief of row C](#leads-brief-of-row-c): the permanent hold
 - [Lead's read of row C](#leads-read-of-row-c) and [the sorting](#leads-sorting-of-the-read-of-row-c)
@@ -622,6 +623,98 @@ Nothing changes for anyone on a stable version.
 ## Read by
 
 A fresh Claude session that did not build it, not Fable ([decision 13](../decisions.md)). It is on the hard-to-undo list (items 1 and 6), so the lead's security read follows, or that fresh session's if Opus builds. The owner accepts it.
+
+---
+
+# Lead's brief of queue row 17
+
+**Only the step that publishes may publish.** Tests and development tools run in a job without that right, and every GitHub action is pinned to an exact version. With it goes the publish-job half of queue row 29. Hard to undo (item 6). Rests on decision 33. Before the first beta tag.
+
+## Today
+
+One job does everything, with the right to publish to npm and to write to the repository from its first step. `npm ci`, ESLint and Jest bring in more than 200 packages by other people, and any of them could use that right. The three actions are named by tags their owners can move.
+
+## Files
+
+`.github/workflows/release.yml`, `.github/workflows/ci.yml`, a new `test/unit/workflows.test.js`, CLAUDE.md. Nothing under `src/`, no version change, no tag.
+
+## Three jobs in `release.yml`
+
+| Job | Rights | Runs |
+|---|---|---|
+| `test` | `contents: read` | checkout, setup-node, `npm ci`, lint, test, smoke, as now |
+| `publish`, needs `test` | `contents: read`, `id-token: write` | checkout, setup-node, the tag check, the npm version check, the removal of old tokens, `npm publish` |
+| `release`, needs `publish` | `contents: write` | checkout, the GitHub Release step |
+
+The third job is my addition: the release action is by a third party, and in a job of its own it cannot publish to npm either. It also lets a failed GitHub release be run again without publishing twice.
+
+## Held to
+
+1. **The `publish` job installs nothing and runs nothing of ours but `npm publish`.** No `npm ci`, no npm script, no cache, and no files handed over from the `test` job. The package has no build step, so a plain checkout is all it needs: packed from a fresh clone without `node_modules` it has the same 18 files and the same checksum as from an installed folder.
+2. **`npm publish` gets `--ignore-scripts`,** so a script added to `package.json` later does not run there. The rest of the command stays as it is: `--access public`, and `--tag beta` for a version with a hyphen by the same fixed expression. Never `--tag latest`.
+3. **Rights are named per job,** and the file starts with `permissions: {}`, so a job added later has none. `id-token: write` appears once.
+4. **Pins** are full commit ids, with the version in a comment:
+
+| Action | Commit | Version | Why this one |
+|---|---|---|---|
+| `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | v7.0.1 | The CI run of 2026-12-23 used it |
+| `actions/setup-node` | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | v7.2.0 | The CI run of 2026-12-23 used it |
+| `softprops/action-gh-release` | `efb35369e0ad2afab669f228072c1b0d510eae64` | v3.0.3 | The newest when 3.13.2 was released, and out for four months. v3.1.0 is four days old and changes how releases are made |
+
+   The builder looks each one up again with `git ls-remote`. For `action-gh-release` the tag has an id of its own: the pin is the commit, the line ending in `^{}`.
+5. **`ci.yml` is pinned too,** to the same two commits, so every push tries what a release will use. It also gets `permissions: contents: read`. That is the repository's default today, and it then no longer depends on a setting.
+6. **checkout gets `persist-credentials: false`** in both files. No step uses git after it.
+7. **`setup-node` in the `publish` job** has `node-version: lts/*` and `package-manager-cache: false`, no `cache` and no `registry-url`. The comment that explains the missing `registry-url` moves with it.
+8. **Unchanged:** the file's name, the trigger, no `environment`, no `--provenance`, no secret, and the GitHub Release step with its prerelease test. npmjs.com needs no change: it matches the repository and the file name, not the job.
+
+## Test
+
+`test/unit/workflows.test.js` reads both files as text, as nothing else would notice a slip before a tag is pushed. Shown to fail on the old files:
+
+- every `uses:` names a 40-character commit;
+- `id-token: write` appears once, in the `publish` job;
+- that job has no `npm ci`, `npm test`, `npm run` or `cache: npm`, and `npm publish` has `--ignore-scripts`;
+- neither file sets `registry-url` or an `environment`, and no command has `--tag latest`. Comments that name them do not count.
+
+No new dependency.
+
+## CLAUDE.md
+
+- The release steps and "CI / secrets": the three jobs, and which one may publish.
+- How to move a pin: look up the commit of the new version, change it in both files, and let CI run on a branch before a tag. Nothing does this automatically.
+- If publishing fails, nothing was published: fix it on a new commit and tag the next beta. If only the GitHub release fails, run the failed job again.
+
+## The owner's step in GitHub
+
+Not the builder's. Best done before the first beta tag; it does not block the build.
+
+1. Repository **Settings → Rules → Rulesets → New ruleset → New tag ruleset**.
+2. Name `Release tags`, enforcement **Active**.
+3. Bypass list: add **Repository admin**, **Always allow**.
+4. Target tags: include by pattern `v*`.
+5. Rules: **Restrict creations**, **Restrict updates**, **Restrict deletions**. Nothing else. Create.
+
+**What it does:** only an admin can make, move or delete a release tag. A tag matters more than the jobs above, as it runs the workflow file of its own commit. **What it does not do:** the owner is the only collaborator today, and anything that uses the owner's login on this machine passes it. The rule that every tag push needs the owner's word stays.
+
+## Stop and report
+
+- If publishing would need a secret, a new action, a right not in the table or a change on npmjs.com.
+- If a commit id does not match its version.
+
+## Evidence owed
+
+- The new test failing on the old files, and the gate.
+- In a scratch clone without `node_modules`, with the version set to `4.0.0-beta.0` and then `4.0.0`: the exact publish command with `--dry-run` goes to `beta` and to `latest`, with the same files as today. Never without `--dry-run`.
+- After the push: CI green with the pins, and no failed run that names `release.yml`. GitHub reports a workflow file it cannot read.
+- **Only the first beta tag proves the jobs.** After it: npm shows the beta with provenance, `latest` is unchanged, and the GitHub release says "Pre-release".
+
+## Read by
+
+A fresh Claude session reads the diff. Then my security read of both workflow files.
+
+## Not in this row
+
+The rest of queue row 29, and automatic updates of the pins.
 
 ---
 
