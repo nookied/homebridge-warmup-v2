@@ -834,7 +834,8 @@ function pushRoomState(accessory, room, tileTarget) {
   if (!thermo) return;
 
   const currentTempC = toCelsius(room.currentTemp);
-  // Warmup's own target, which the Eve history records whatever the tile shows.
+  // Warmup's target raised to the room's minimum, so the minimum where Warmup
+  // says 0. The Eve history records this, whatever the tile shows.
   const setTempC = toCelsius(effectiveTargetTemp(room));
   const heatingState = deriveCurrentHeatingState(room);
 
@@ -1946,8 +1947,8 @@ function effectiveTargetTemp(room) {
 
 // The target temperature a tile shows, in tenths of °C. For an Off room in
 // `permanent` mode it is what Heat would hold, by the same decision. Otherwise,
-// and with nothing to hold, it is Warmup's own. It is only shown: nothing is
-// sent or remembered for it.
+// and with nothing to hold, it is what effectiveTargetTemp makes of Warmup's
+// target. It is only shown: nothing is sent or remembered for it.
 function tileTargetTemp(platform, accessory, room) {
   if (platform.holdMode === 'permanent' && room.runMode === 'off') {
     const heat = decide('heat', [], roomFor(accessory, room, room.runMode));

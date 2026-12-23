@@ -61,7 +61,7 @@ sudo npm install -g github:nookied/homebridge-warmup-v2#<sha>
 
 4.0 is in beta. Install it with `sudo npm install -g homebridge-warmup4ie-v2@beta` and restart Homebridge. Read [Upgrading from 3.x](#upgrading-from-3x) first, expect rough edges, and please report them in [GitHub issues](https://github.com/nookied/homebridge-warmup-v2/issues).
 
-To go back: set held rooms to Auto and, if you turned the [Screen light](#screen-brightness) on, set `enableScreenBrightness` to `false` and restart Homebridge. Then run `sudo npm install -g homebridge-warmup4ie-v2@latest` and restart again. After 4.0.0 is out, `beta` still points at the last beta, so move on with `@latest`.
+To go back: set held rooms to Auto and, if you turned the [Screen light](#screen-brightness) on, set `enableScreenBrightness` to `false` and restart Homebridge. Then run `sudo npm install -g homebridge-warmup4ie-v2@latest` and restart again. A scene saved in 4.0 from the tile of a room that was Off can carry a real temperature, such as 21 °C. In 3.x a scene that turns a room Off and carries a temperature can turn the heating on for `duration` minutes, so after going back, save such scenes again or delete them. After 4.0.0 is out, `beta` still points at the last beta, so move on with `@latest`.
 
 ## Configuration
 
@@ -299,16 +299,17 @@ Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstre
 - A temperature set in HomeKit stays until Auto, Off or another temperature. `duration` no longer has any effect.
 - **A temperature alone no longer heats a room that is Off.** It is kept for the next Heat (the room's minimum or below is ignored), so add Heat to any scene or automation that relied on the temperature alone.
 - **Heat no longer resumes the schedule** — use Auto for that. In a room where nothing has been chosen yet, Heat holds the room's comfort temperature, if it has a usable one.
-- The tile of a room that is Off shows the temperature Heat would hold, instead of the room's minimum, usually 5 °C. Nothing heats differently.
+- The tile of a room that is Off shows the temperature Heat would hold, instead of the room's minimum, usually 5 °C. The room stays Off. A scene with Heat saved from the tile holds the number it recorded, and an automation that took a target of 5 °C as a sign of Off should look at the mode instead.
 - An override already running is left to finish on its own timer, unless you change the room: Heat turns it into a held temperature.
 - **A held temperature ends when Frost Protection is turned off**, as every room goes back to its schedule.
 - A temperature on its own, and Heat without one, can take a moment longer: the plugin first [asks Warmup](#when-the-plugin-asks-warmup-first) what the room is doing, and shows an error if it cannot.
 - Accessories, services and names are unchanged.
 - **Going back to 3.x does not release held rooms.** Set them to Auto first, or release them in the MyHeating app.
+- **After going back to 3.x, save scenes made from an Off tile again, or delete them.** A scene saved in 4.0 from the tile of a room that was Off can carry a real temperature, and in 3.x a scene that turns a room Off and carries a temperature can turn the heating on for `duration` minutes.
 - Going back to 3.x leaves the thermostats at their [screen brightness levels](#screen-brightness-levels). The two settings do nothing there.
 - 3.x does not remove the [Screen light](#screen-brightness). If you turned it on, set `enableScreenBrightness` to `false` and restart Homebridge before going back, or the lights stay and do nothing.
 
-To keep temperature changes timed, set `"holdMode": "timed"`. Temperatures and modes then work as in 3.x, except that Off wins over a temperature sent with it, and Heat goes by what the room is doing now, not by the last poll. The other fixes apply in both modes; see the [CHANGELOG](CHANGELOG.md).
+To keep temperature changes timed, set `"holdMode": "timed"`. Temperatures and modes then work as in 3.x, except that Off wins over a temperature sent with it, and Heat goes by what the room is doing now, not by the last poll. A scene with Heat or Auto that was saved in `permanent` mode from the tile of an Off room then starts an override at the number it recorded. The other fixes apply in both modes; see the [CHANGELOG](CHANGELOG.md).
 
 ## Migration
 

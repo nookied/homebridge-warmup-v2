@@ -31,7 +31,11 @@ of this entry.
 - **Going back to 3.x does not release held rooms.** Set them to Auto first, or
   release them in the MyHeating app. If you turned the Screen light on, also set
   `enableScreenBrightness` to `false` and restart Homebridge before going back:
-  3.x does not remove the lights, and they would do nothing.
+  3.x does not remove the lights, and they would do nothing. A scene saved in
+  4.0 from the tile of a room that was Off can carry a real temperature, and in
+  3.x a scene that turns a room Off and carries a temperature can turn the
+  heating on for `duration` minutes: after going back, save such scenes again or
+  delete them.
 - **A held temperature ends when Frost Protection is turned off**, as every room
   goes back to its schedule.
 - **Two fixes below can change what a scene or automation does, in either mode:**
@@ -53,8 +57,8 @@ of this entry.
   shows Off and nothing heats. A temperature set on such a tile now stays on it,
   and a scene saved from the tile records the number shown. With nothing to hold,
   and under Frost Protection or Vacation, the tile shows what it did before, as
-  it does in `timed` mode, which is unchanged. The Eve history goes on recording
-  the target Warmup reports.
+  it does in `timed` mode, which is unchanged. The Eve history records Warmup's
+  target raised to the room's minimum, as before: 5 °C where Warmup says 0.
 - **In `permanent` mode, Auto drops a temperature sent with it**, as Off does,
   and Heat with a temperature is one request to Warmup, a permanent hold.
 - **The plugin asks Warmup what a room is doing before it acts on it:** in

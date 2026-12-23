@@ -51,9 +51,10 @@ function decide(mode, temperatures, room) {
   if (mode === 'auto') return { write: 'schedule' };
 
   const state = roomState(room.runMode);
-  // The minimum coming back to an Off room is not taken as a choice: where a tile
-  // shows it, the plugin raised Warmup's number to it. With Heat it counts in no
-  // room, as a scene saved from such a tile sends both.
+  // The minimum coming back to an Off room is not taken as a choice: a tile can
+  // show it without anyone having chosen it, whether the plugin raised Warmup's 0
+  // to it or Warmup reported it. With Heat it counts in no room, as a scene saved
+  // from such a tile sends both.
   const asked = temperatures
     .filter((temperature) => (mode !== 'heat' && state !== 'off') || isAboveMinimum(temperature, room))
     .at(-1);

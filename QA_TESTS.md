@@ -138,7 +138,7 @@ Use the default `holdMode`, with Homebridge debug mode on, so the log shows each
 - [ ] **A hold above the room's temperature** → the floor heats, and the hold is still there after more than `duration` minutes. Note what the wall thermostat shows during it
 - [ ] **Tap to tile:** change a temperature → note how long until the Warmup app and the Home tile agree. The tile does not go back to the old value in the seconds after
 - [ ] **A held room set to Auto** → the tile shows the schedule's temperature within about 20 s
-- [ ] **An Off tile** → note its temperature, then tap Heat: the room is held at that temperature. With a comfort temperature set in Warmup, the number is not 5 °C
+- [ ] **An Off tile** → note its temperature, then tap Heat: the room is held at that temperature. With a comfort temperature set in Warmup, the number is not 5 °C. Note in the log whether a temperature arrives too when only Heat is tapped
 - [ ] **A temperature set on an Off tile** → still on the tile 20 seconds later, and the room stays off
 - [ ] **Hold, restart, Off, Heat:** hold a temperature, restart Homebridge cleanly, tap Off, then Heat → the held temperature returns
 - [ ] **A room turned off in the Warmup app**, then given a temperature in Home within the next minute → it stays off. Repeat with Off set on the wall thermostat, which may take about a minute to reach Warmup, and note how soon the plugin sees it
@@ -146,7 +146,7 @@ Use the default `holdMode`, with Homebridge debug mode on, so the log shows each
 
 **Scenes and Siri** (note for each whether the lines in the log arrive together)
 
-- [ ] **Off scene** that also carries a temperature → the room is off, and still off a minute later
+- [ ] **Off scene** that also carries a temperature → the room is off, and still off a minute later. Note how far apart the two arrive, and whether the scene's number is on the tile afterwards
 - [ ] **Scene with Heat and a temperature** → one hold at that temperature
 - [ ] **Scene with Auto and a temperature** → the schedule. If the two arrive apart, the temperature may start a hold: report it
 - [ ] **A scene with Heat, saved before 4.0 while an Off tile showed 5 °C** → the room is not held at 5 °C
