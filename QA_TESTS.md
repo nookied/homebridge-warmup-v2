@@ -225,6 +225,14 @@ If any item failed, do **not** tag. File an issue in the repo, fix on the branch
 Keep the checklist above blank and reusable; record each release's actual
 result here, including what was *not* run.
 
+### v4.0.0 — 2026-12-23
+
+Released without a beta, straight to `latest` ([decisions 36 and 37](.agents/decisions.md)).
+
+Run: lint, the offline tests (914 passed) and smoke; the four read-only live tests at `54e047e`; CI on Node 22, 24 and 26 on `main`; a clean start on the Pi with six rooms. After the tag: npm `latest` is `4.0.0` with no `beta`, 18 files with provenance, and the GitHub release is not a pre-release.
+
+Not run: the destructive live test, the rest of section 5c (Vacation Mode off among it), and the host check of the switch tiles' version number. What has not been seen on real hardware is listed in the `CHANGELOG.md` entry.
+
 ### v3.13.1 — 2026-08-30 (field-verified on 2026-08-28)
 
 Vendored `fakegato-history`, Google Drive backend removed. Tested by packing
