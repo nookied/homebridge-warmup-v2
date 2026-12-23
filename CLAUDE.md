@@ -336,12 +336,11 @@ too. That is not saved, so it is lost at a restart, and does nothing for frost
 turned on in the app.
 
 **Screen light** (decisions 21, 23 and 25): standby brightness as a dimmable light,
-`enableScreenBrightness`, off by default. Not yet seen on hardware: that the light
-moves the screen, what level 0 does (which decides the README text, or whether it
-ships), and that a level set on the thermostat shows in Home. Owed before release:
-a live test of `brightnessStdby` in the room query, as an account that refused the
-field would lose every poll with the setting on; the test is in
-`test/live/api.test.js` and has not been run.
+`enableScreenBrightness`, off by default. Seen on one thermostat (2026-12-23): the
+light moves the screen, level 0 leaves the standby screen blank and a touch wakes it,
+and a level set on the thermostat shows in Home. The live API accepted the room query
+with `brightnessStdby` with the setting off and on (2026-12-22, read-only script); the
+case in `test/live/api.test.js` has not been run.
 
 **Not planned:** restoring holds after Frost Protection or Vacation (decision 30). **Not built:** "until next
 heating period".

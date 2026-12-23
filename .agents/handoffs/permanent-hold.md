@@ -1457,6 +1457,8 @@ As the pass above.
 | Still lit | As built, and the README says the screen stays faintly lit |
 | Refused, or does not wake | Not released like this; back to the owner |
 
+**Seen on 2026-12-23**, one thermostat: dark, and it wakes on touch, so as built. Turning it up lit the screen again, and a level set on the thermostat showed in Home.
+
 ## Files
 
 `src/lib/warmup4ie.js`, `src/index.js`, `config.schema.json`, tests and fixtures, README, CLAUDE.md, CHANGELOG.

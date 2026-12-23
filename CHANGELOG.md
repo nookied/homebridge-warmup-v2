@@ -79,7 +79,8 @@ of this entry.
   is using it, in steps of 10 %. Off, or 0 %, sends Warmup's level 0, 1 to 4 %
   sends level 1, and On returns to the last level above 0, or 50 % if none is
   known. **HomeKit treats it as any light**, so "turn off all the lights" dims
-  the screens too. Some models may accept the command and ignore it. Setting it
+  the screens too. On the one thermostat tried, level 0 left the standby screen
+  blank and a touch woke it. Some models may accept the command and ignore it. Setting it
   back to `false` removes the lights at the next start. With the setting on, the
   room query also asks for this level.
 
@@ -183,9 +184,6 @@ of this entry.
 - A room turned off in the Warmup app and then given a temperature in Home; a
   held temperature used again after a Homebridge restart, Off and Heat; the time
   left on an override counting down.
-- **The Screen light:** that it moves the screen, what level 0 does, and that a
-  level set on the thermostat shows in Home. The brightness command itself, sent
-  by a test script, was seen to reach one thermostat's screen.
 
 
 ---
