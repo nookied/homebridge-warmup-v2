@@ -83,6 +83,15 @@ of this entry.
   blank and a touch woke it. Some models may accept the command and ignore it. Setting it
   back to `false` removes the lights at the next start. With the setting on, the
   room query also asks for this level.
+- **Two screen brightness settings, empty by default.** `screenLevelInUse`
+  (1 to 10) and `screenLevelStandby` (0 to 10; 0 is blank, and wakes on touch)
+  give every thermostat that screen brightness, with or without the Screen
+  light. Each level is sent once, at the next start after it is set or changed,
+  so a level set later on a thermostat, in the app or from the light stays.
+  Left empty, nothing is sent. A send that fails is logged and tried again at
+  the next start. The level in use has no HomeKit control. Some models may
+  accept the command and ignore it. Going back to 3.x leaves the thermostats at
+  their levels.
 
 ### Fixed
 
@@ -170,6 +179,8 @@ of this entry.
 
 ### Not yet seen on a real thermostat or account
 
+- **The screen brightness settings:** that each level reaches the screen, and
+  that a level changed on a thermostat survives a restart.
 - **A held temperature heating a room.** The one hold tried was below the room's
   temperature. Nor has a hold been watched for longer than `duration`, or the
   wall thermostat during one that heats.

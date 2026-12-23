@@ -154,7 +154,7 @@ const NO_PROBE_SENTINEL = 900;
 
 // `deviceAdvanced` is the kitchen-sink mutation for per-thermostat config —
 // child lock, brightness, sensor offsets, etc. We use it for child lock (M6
-// batch 5) and for the standby screen brightness. The gateway accepts partial
+// batch 5) and for the two screen brightness levels. The gateway accepts partial
 // argument lists.
 //
 // Unlike the other mutations here, it returns a `Room` rather than a Boolean,
@@ -163,6 +163,8 @@ const GQL_DEVICE_ADVANCED_LOCK = 'mutation DeviceAdvancedLock($lid: Int!, $rid: 
 // The brightness of the screen while nobody is using it, 0 to 10. Written as
 // `brightnessStandby`, read back as `brightnessStdby`.
 const GQL_DEVICE_ADVANCED_STANDBY = 'mutation DeviceAdvancedStandby($lid: Int!, $rid: Int!, $value: Int!) { deviceAdvanced(lid: $lid, rid: $rid, brightnessStandby: $value) { id } }';
+// The brightness of the screen while in use, 1 to 10.
+const GQL_DEVICE_ADVANCED_IN_USE = 'mutation DeviceAdvancedInUse($lid: Int!, $rid: Int!, $value: Int!) { deviceAdvanced(lid: $lid, rid: $rid, brightness: $value) { id } }';
 
 // Token-related errors that should trigger one re-auth + retry. Includes
 // HTTP 401, REST status.code 100/102/103, and any GraphQL error message
@@ -416,6 +418,15 @@ class Warmup4IE {
   async setRoomStandbyBrightness(roomId, level) {
     requireRoomId(roomId);
     return this._authenticatedGraphQL(GQL_DEVICE_ADVANCED_STANDBY, {
+      lid: this._locId,
+      rid: roomId,
+      value: level
+    });
+  }
+
+  async setRoomInUseBrightness(roomId, level) {
+    requireRoomId(roomId);
+    return this._authenticatedGraphQL(GQL_DEVICE_ADVANCED_IN_USE, {
       lid: this._locId,
       rid: roomId,
       value: level

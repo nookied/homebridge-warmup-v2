@@ -29,6 +29,7 @@ function newRoom(fields) {
     minTemp: 50,
     maxTemp: 300,
     lock: 0,
+    brightness: 10,         // screen brightness while in use; not on the wire
     brightnessStdby: 7,     // standby screen brightness, 0 to 10
     hasThermostat: true,
     ...fields
@@ -69,10 +70,12 @@ const WRITES = {
     runMode: 'holiday', targetTemp: temperature, beforeHoliday: state.beforeHoliday || { ...state }
   }),
   cancelHoliday: (state) => (state.beforeHoliday ? { ...state.beforeHoliday, beforeHoliday: undefined } : {}),
-  // One mutation for the lock and the standby brightness: whichever is sent.
-  deviceAdvanced: (state, { lock, value }) => (value === undefined
-    ? { lock: lock ? 1 : 0 }
-    : { brightnessStdby: value })
+  // One mutation for the lock and both screen brightnesses. The two levels both
+  // send `value`: the document says which of them it is for.
+  deviceAdvanced: (state, { lock, value }, argument) => {
+    if (value === undefined) return { lock: lock ? 1 : 0 };
+    return argument === 'brightness' ? { brightness: value } : { brightnessStdby: value };
+  }
 };
 
 // A short name for each write, for `sent()`.
@@ -84,8 +87,8 @@ const NAMES = {
   deviceFrost: () => 'frost',
   deviceHoliday: (v) => `holiday ${v.temperature / 10}`,
   cancelHoliday: () => 'cancel holiday',
-  deviceAdvanced: (v) => {
-    if (v.value !== undefined) return `screen ${v.value}`;
+  deviceAdvanced: (v, argument) => {
+    if (v.value !== undefined) return `${argument === 'brightness' ? 'in use' : 'screen'} ${v.value}`;
     return v.lock ? 'lock' : 'unlock';
   }
 };
@@ -104,7 +107,9 @@ function parse(url, body) {
   if (query.startsWith('query')) return { op: 'query', variables, query };
   const op = /\{\s*(\w+)\s*\(/.exec(query)[1];
   if (!WRITES[op]) throw new Error(`simulated Warmup: unknown mutation ${op}`);
-  return { op, variables, query };
+  // Which argument of the document takes `$value`, where one does.
+  const argument = /(\w+):\s*\$value\b/.exec(query)?.[1];
+  return { op, variables, query, argument };
 }
 
 // The first variable the document declares as required (`$rid: Int!`) and the
@@ -180,11 +185,11 @@ class SimulatedWarmup {
 
   // The same writes, without a request: apply('deviceOff', { rid }). With no
   // `rid` the write reaches every room.
-  apply(op, variables = {}, { showAfter } = {}) {
+  apply(op, variables = {}, { showAfter, argument } = {}) {
     const ids = variables.rid === undefined || variables.rid === null ? [...this._rooms.keys()] : [variables.rid];
     ids.forEach((id) => {
       const room = this._rooms.get(id);
-      this.change(id, WRITES[op](asOfNow(room.state), variables), { showAfter });
+      this.change(id, WRITES[op](asOfNow(room.state), variables, argument), { showAfter });
     });
   }
 
@@ -215,7 +220,7 @@ class SimulatedWarmup {
   sent() {
     return this.requests
       .filter(({ op }) => WRITES[op])
-      .map(({ op, variables }) => `${NAMES[op](variables)} ${variables.rid ?? 'house'}`);
+      .map(({ op, variables, argument }) => `${NAMES[op](variables, argument)} ${variables.rid ?? 'house'}`);
   }
 
   count(op) {
@@ -226,7 +231,9 @@ class SimulatedWarmup {
 
   async fetch(url, init) {
     const request = parse(url, JSON.parse(init.body));
-    this.requests.push({ op: request.op, variables: request.variables, at: Date.now() });
+    this.requests.push({
+      op: request.op, variables: request.variables, argument: request.argument, at: Date.now()
+    });
     const rule = this._ruleFor(request);
     if (rule.gate) await rule.gate;
     await pause(rule.arriveAfter);
@@ -266,7 +273,7 @@ class SimulatedWarmup {
     if (variables.rid !== undefined && variables.rid !== null && !this._rooms.has(variables.rid)) {
       return graphqlError(`Room ${variables.rid} not found`);
     }
-    if (!rule.ignore) this.apply(op, variables, { showAfter: rule.showAfter });
+    if (!rule.ignore) this.apply(op, variables, { showAfter: rule.showAfter, argument: request.argument });
     if (op === 'deviceAdvanced') return { data: { [op]: { id: variables.rid } } };
     return { data: { [op]: rule.answer === undefined ? true : rule.answer } };
   }

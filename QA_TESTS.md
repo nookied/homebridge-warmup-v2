@@ -170,6 +170,12 @@ Use the default `holdMode`, with Homebridge debug mode on, so the log shows each
 - [ ] Change the brightness on the thermostat → Home shows it after a poll, allowing about a minute for Warmup to receive it
 - [ ] Set it back to `false` and restart → the lights are gone
 
+**Screen brightness levels** (set `"screenLevelInUse"` and `"screenLevelStandby"` to levels the thermostats are not at, and restart all of Homebridge)
+
+- [ ] Both levels reach the screens: touch a thermostat for the level in use, leave it alone for standby. The log has one `… sent` line for each room and setting, and no `failed`
+- [ ] Change one level on a thermostat and restart → it stays, and the log has no `… sent` line
+- [ ] Empty both settings and restart → nothing changes on the screens
+
 ## 6. Edge cases
 
 - [ ] **Internet drop**: disable internet on the Homebridge host for 2 minutes, observe `Warmup network error` log lines (no crash, no zombie callbacks). Re-enable; next poll succeeds, tiles update.

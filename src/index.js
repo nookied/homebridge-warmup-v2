@@ -222,6 +222,12 @@ function warmup4iePlatform(log, config = {}, api) {
   // The one toggle that is off unless set: a dimmable light per thermostat for
   // the brightness of its screen in standby.
   this.enableScreenBrightness = Boolean(config.enableScreenBrightness);
+  // The screen levels to send to every room, once each when set or changed. They
+  // work with or without the Screen light. See sendScreenLevels.
+  this.screenLevels = {
+    inUse: screenLevelFrom(config, IN_USE_LEVEL, log),
+    standby: screenLevelFrom(config, STANDBY_LEVEL, log)
+  };
 
   // Runtime state — persists for the lifetime of this platform instance only.
   // The client, once a start has succeeded; until then every change is refused.
@@ -243,7 +249,8 @@ function warmup4iePlatform(log, config = {}, api) {
   this._writeChains = new Map();
   // Map<UUID, {pending, settledAt}> — per-room writes, so that a reading older
   // than one of them, or too soon after it, is never shown. See isStaleReading.
-  // The switch tiles and each Screen light have entries of their own.
+  // The switch tiles, each Screen light and each room's screen level in use have
+  // entries of their own.
   this._roomWrites = new Map();
   // Map<UUID, {mode, write, timer}> — rooms given a mode that drops a
   // temperature within the last SLIDER_DEBOUNCE_MS. See openDropWindow.
@@ -332,6 +339,7 @@ warmup4iePlatform.prototype = {
       });
       this.reconcileLocationAccessories();
       this.startPolling();
+      sendScreenLevels(this, rooms);
     });
   },
 
@@ -406,6 +414,7 @@ warmup4iePlatform.prototype = {
         this._writeChains.delete(accUuid);
         this._roomWrites.delete(accUuid);
         this._roomWrites.delete(screenKey(accUuid));
+        this._roomWrites.delete(inUseKey(accUuid));
         this._lastModes.delete(accUuid);
       }
     }
@@ -466,7 +475,11 @@ warmup4iePlatform.prototype = {
       // which makes Homebridge rewrite its on-disk accessory cache. Doing
       // that on every tick would be constant disk churn on a Pi's SD card
       // for no benefit.
+      let added = [];
       if (roomSetChanged(this, rooms)) {
+        // Rooms with no tile yet, the only ones sent the screen levels here: no
+        // poll tries a failed one again.
+        added = rooms.filter((room) => !this.accessories.has(uuidForRoom(room.roomId)));
         this.log.info('Warmup room list changed — reconciling accessories');
         this.reconcileAccessories(rooms, isStale);
       }
@@ -478,6 +491,9 @@ warmup4iePlatform.prototype = {
         rememberHold(this, room, requestedAt);
       });
       pushLocationSwitchStates(this, requestedAt);
+      // After the reading is shown, which a level on its way would keep from a
+      // new room's light.
+      sendScreenLevels(this, added);
     } catch (err) {
       this.log.error('Warmup poll failed:', err.message);
     } finally {
@@ -714,6 +730,12 @@ function attachAccessoryServices(platform, accessory, room) {
   }
 
   bindHandlers(platform, accessory);
+
+  // A level left empty is forgotten, so that it is sent when it is set again.
+  // Done here, ahead of the save of the tile.
+  Object.values(platform.screenLevels)
+    .filter((setting) => setting.empty)
+    .forEach((setting) => delete accessory.context[setting.accepted]);
 
   // Initial state push.
   accessory.context.roomId = room.roomId;
@@ -1390,8 +1412,102 @@ async function writeScreen(platform, accessory, { on, percent }) {
   else if (percent !== undefined) level = percent > 0 ? Math.max(1, Math.round(percent / 10)) : 0;
   else level = accessory.context.screenLevel || DEFAULT_SCREEN_LEVEL;
 
+  await writeStandbyLevel(platform, accessory, level);
+  // This level stands: a configured one that failed is not tried again over it.
+  const { standby } = platform.screenLevels;
+  if (standby.level !== undefined) rememberLevel(platform, accessory, standby);
+}
+
+// Sends a standby level, and keeps one above 0 for On.
+async function writeStandbyLevel(platform, accessory, level) {
   await platform.thermostats.setRoomStandbyBrightness(accessory.context.roomId, level);
   if (level > 0) accessory.context.screenLevel = level;
+}
+
+// ---------------------------------------------------------------------------
+// The two screen levels of config.json. Each is sent to a room once, and again
+// only when the setting changes, so that a level set later on a thermostat, in
+// the app or from the light stays.
+// ---------------------------------------------------------------------------
+
+// `accepted` names where a tile keeps the level dealt with for its room, and
+// `mark` the entry among the rooms' writes that sending one counts against.
+// Standby is what the Screen light shows, so it shares the light's entry.
+const IN_USE_LEVEL = {
+  key: 'screenLevelInUse',
+  min: 1,
+  accepted: 'acceptedLevelInUse',
+  mark: inUseKey,
+  write: (platform, accessory, level) =>
+    platform.thermostats.setRoomInUseBrightness(accessory.context.roomId, level)
+};
+const STANDBY_LEVEL = {
+  key: 'screenLevelStandby',
+  min: 0,
+  accepted: 'acceptedLevelStandby',
+  mark: screenKey,
+  write: writeStandbyLevel
+};
+
+// A setting as config.json has it: with `level` to send, or `empty` when the key
+// is missing, null or blank text. Anything else is warned about and gets neither,
+// so nothing is sent and nothing forgotten.
+function screenLevelFrom(config, setting, log) {
+  const value = config[setting.key];
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
+    return { ...setting, empty: true };
+  }
+  if (Number.isInteger(value) && value >= setting.min && value <= MAX_SCREEN_LEVEL) {
+    return { ...setting, level: value };
+  }
+  log.warn(`${setting.key} ${JSON.stringify(value)} is not a level: it takes a whole number from `
+    + `${setting.min} to ${MAX_SCREEN_LEVEL}, or nothing. Nothing is sent for it.`);
+  return setting;
+}
+
+function isLevelDue(accessory, { accepted, level }) {
+  return level !== undefined && accessory.context[accepted] !== level;
+}
+
+// Sends these rooms the levels due to them. A room without a thermostat has no
+// screen.
+function sendScreenLevels(platform, rooms) {
+  rooms.filter((room) => room.hasThermostat !== false).forEach((room) => {
+    const accessory = platform.accessories.get(uuidForRoom(room.roomId));
+    if (!accessory) return;
+    Object.values(platform.screenLevels)
+      .filter((setting) => isLevelDue(accessory, setting))
+      .forEach((setting) => sendScreenLevel(platform, accessory, setting));
+  });
+}
+
+// One level to one room, at its turn in the room's queue. It is no mode: nothing
+// is read first and none is recorded.
+async function sendScreenLevel(platform, accessory, setting) {
+  const { key, level } = setting;
+  try {
+    await enqueueAccessoryWrite(platform, accessory, async () => {
+      // Not sent while stopping, to a room that has gone, or when no longer due.
+      if (platform._stopped || platform.accessories.get(accessory.UUID) !== accessory
+        || !isLevelDue(accessory, setting)) return;
+      await setting.write(platform, accessory, level);
+      rememberLevel(platform, accessory, setting);
+      platform.log.info('%s: %s %s sent', accessory.displayName, key, level);
+    }, { mark: setting.mark(accessory.UUID) });
+  } catch (err) {
+    platform.log.warn('%s: %s %s failed: %s. It is tried again at the next start of Homebridge.',
+      accessory.displayName, key, level, err.message);
+  }
+}
+
+// Saved at once: Homebridge otherwise keeps a tile's context only over a normal
+// stop, and after a power cut the level would be sent again.
+function rememberLevel(platform, accessory, { accepted, level }) {
+  if (accessory.context[accepted] === level) return;
+  accessory.context[accepted] = level;
+  if (platform.accessories.get(accessory.UUID) === accessory) {
+    platform.api.updatePlatformAccessories([accessory]);
+  }
 }
 
 // Has the set of rooms changed since the last reconcile? Compares live room
@@ -1931,4 +2047,9 @@ function uuidForRoom(roomId) {
 // The entry, among the rooms' writes, that stands for a room's Screen light.
 function screenKey(accessoryUuid) {
   return `${accessoryUuid} screen`;
+}
+
+// The entry that stands for a room's screen level in use.
+function inUseKey(accessoryUuid) {
+  return `${accessoryUuid} in use`;
 }

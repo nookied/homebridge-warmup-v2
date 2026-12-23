@@ -99,6 +99,9 @@ const Characteristic = {
 
 function simulatedHomebridge() {
   const handlers = new Map();
+  const save = (how, accessories) => accessories.forEach(({ UUID, context }) => {
+    api.saved.push({ how, UUID, context: JSON.parse(JSON.stringify(context)) });
+  });
   const api = {
     hap: {
       Service,
@@ -116,12 +119,18 @@ function simulatedHomebridge() {
     platformAccessory: Accessory,
     registered: [],
     unregistered: [],
+    // What Homebridge would write to its cache: each save of a tile, with the
+    // context it then had.
+    saved: [],
     on: (name, handler) => handlers.set(name, [...(handlers.get(name) || []), handler]),
     emit: (name) => (handlers.get(name) || []).forEach((handler) => handler()),
     registerPlatform: (pluginName, platformName, ctor) => { api.Platform = ctor; },
-    registerPlatformAccessories: (pluginName, platformName, accessories) => api.registered.push(...accessories),
+    registerPlatformAccessories: (pluginName, platformName, accessories) => {
+      api.registered.push(...accessories);
+      save('register', accessories);
+    },
     unregisterPlatformAccessories: (pluginName, platformName, accessories) => api.unregistered.push(...accessories),
-    updatePlatformAccessories: () => {},
+    updatePlatformAccessories: (accessories) => save('update', accessories),
 
     // Tiles as Homebridge restores them from its cache: services, no handlers.
     cachedRoom: (roomId) => {

@@ -97,6 +97,8 @@ Add a platform entry to your Homebridge `config.json`:
 | `disableHistory` | no | `false` | Turn off the Eve.app history graphs. **Worth enabling if you don't use Eve** — it skips a history service per room, its timer, and the history files written periodically to the Homebridge storage directory, which is worth having on an SD-card host. See [Memory use](#memory-use) below. No HomeKit characteristic changes either way. |
 | `disableAirSensor` | no | `false` | Hide the standalone **"Air"** temperature-sensor tile. See [Which temperature am I looking at?](#which-temperature-am-i-looking-at) — if your thermostat is in **air** mode the tile duplicates the Thermostat exactly and you can safely turn it off; in **floor** mode it is the only place to see air temperature. Removes any cached air-sensor services on next launch. |
 | `enableScreenBrightness` | no | `false` | Add a dimmable light per thermostat for the brightness of its screen. See [Screen brightness](#screen-brightness). Turning it off again removes the lights on next launch. |
+| `screenLevelInUse` | no | empty | How bright every thermostat's screen is while in use, `1` to `10`. Sent once when set or changed; empty, the plugin does not touch it. See [Screen brightness levels](#screen-brightness-levels) |
+| `screenLevelStandby` | no | empty | The same while nobody is using the screen, `0` to `10`; `0` is blank. See [Screen brightness levels](#screen-brightness-levels) |
 
 ### Which temperature am I looking at?
 
@@ -183,7 +185,7 @@ Slider drags in the Home app are debounced to 300 ms — the plugin sends one AP
 
 ### Screen brightness
 
-Off unless you set `"enableScreenBrightness": true`. Each thermostat that reports a level then has a dimmable light, `<room> Screen`, for how bright its screen is while nobody is using it (standby). The brightness while in use is not offered.
+Off unless you set `"enableScreenBrightness": true`. Each thermostat that reports a level then has a dimmable light, `<room> Screen`, for how bright its screen is while nobody is using it (standby). The brightness while in use is not a HomeKit control: it has a [setting](#screen-brightness-levels).
 
 - **HomeKit treats it as any other light.** "Turn off all the lights", a room's lights or a scene that switches lights off turns the standby screens off too.
 - Brightness moves in steps of 10 %, which are Warmup's levels 0 to 10. A brightness of 1 to 4 % is sent as level 1.
@@ -192,6 +194,24 @@ Off unless you set `"enableScreenBrightness": true`. Each thermostat that report
 - A level changed on the thermostat should show in Home at a poll after it reaches Warmup, which took about a minute in one test.
 - A thermostat that reports no level gets no light. One that reports none when Homebridge starts does not get one while running, unless a room is added or removed; a later restart adds it if a level is reported by then.
 - **Some models may accept the command and ignore it**, so check the screen itself. It has been checked on one thermostat only.
+
+### Screen brightness levels
+
+Two settings give every thermostat the same screen brightness. They work with or without the light above.
+
+| Key | The screen | Levels |
+|---|---|---|
+| `screenLevelInUse` | while somebody is using it | 1 to 10 |
+| `screenLevelStandby` | while nobody is using it | 0 to 10; 0 is blank, and wakes on touch |
+
+- **A level is sent once**, to every thermostat, at the next start of Homebridge after you set or change it. A level set later on a thermostat, in the MyHeating app or from the light stays.
+- **Left empty**, that brightness is not touched.
+- **To send a level again:** empty the setting, restart, set it and restart. The plugin has to start once with the setting empty. Clearing Homebridge's accessory cache also sends the levels again.
+- A room added while the plugin runs gets the levels once, when it appears.
+- If a send fails, the log names the room and the setting, and the level is sent again at the next start. With the light on, a standby level you set from Home in the meantime stays instead.
+- With the light on, a standby level above 0 is the one **On** returns to, and 0 shows the light off.
+- A value that is not a whole number in its range is warned about at startup and not sent.
+- **Some models may accept the command and ignore it**, so check the screen itself. These settings have not been tried on a thermostat yet.
 
 ### Modes
 HomeKit thermostats expose four modes; this plugin only uses three:
@@ -281,6 +301,7 @@ Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstre
 - A temperature on its own, and Heat without one, can take a moment longer: the plugin first [asks Warmup](#when-the-plugin-asks-warmup-first) what the room is doing, and shows an error if it cannot.
 - Accessories, services and names are unchanged.
 - **Going back to 3.x does not release held rooms.** Set them to Auto first, or release them in the MyHeating app.
+- Going back to 3.x leaves the thermostats at their [screen brightness levels](#screen-brightness-levels). The two settings do nothing there.
 - 3.x does not remove the [Screen light](#screen-brightness). If you turned it on, set `enableScreenBrightness` to `false` and restart Homebridge before going back, or the lights stay and do nothing.
 
 To keep temperature changes timed, set `"holdMode": "timed"`. Temperatures and modes then work as in 3.x, except that Off wins over a temperature sent with it, and Heat goes by what the room is doing now, not by the last poll. The other fixes apply in both modes; see the [CHANGELOG](CHANGELOG.md).

@@ -43,7 +43,16 @@ async function run(seed) {
   const ids = rooms.map((room) => room.id);
 
   const warmup = new SimulatedWarmup(rooms);
-  const steps = [`holdMode ${holdMode}; rooms ${rooms.map((room) => `${room.id} ${room.runMode}`).join(', ')}`];
+  // Every fourth run starts with both screen levels set, and in most of those the
+  // first one sent is slow, refused or not answered. The seed alone decides, so no
+  // other draw changes.
+  const levels = seed % 4 === 0 ? { screenLevelInUse: 6, screenLevelStandby: 3 } : null;
+  if (levels) {
+    const firstSend = [null, { answerAfter: 3000 }, { refuse: true }, { lose: true }][(seed / 4) % 4];
+    if (firstSend) warmup.next('deviceAdvanced', firstSend);
+  }
+  const steps = [`holdMode ${holdMode}; rooms ${rooms.map((room) => `${room.id} ${room.runMode}`).join(', ')}`
+    + `${levels ? '; screen levels set' : ''}`];
   const problems = [];
   const started = Date.now();
   const say = (step) => steps.push(`${String(Date.now() - started).padStart(7)} ms  ${step}`);
@@ -106,7 +115,8 @@ async function run(seed) {
     }
     const response = await promise;
     const text = await response.text();
-    if (WRITES.includes(op) && response.ok) {
+    // A screen level says nothing of what a room is doing.
+    if (WRITES.includes(op) && response.ok && variables.value === undefined) {
       const { data } = JSON.parse(text);
       if (data && data[op] !== false) {
         (oneRoom ? [variables.rid] : ids).forEach((id) => answered.set(id, Date.now()));
@@ -115,7 +125,7 @@ async function run(seed) {
     return { ok: response.ok, status: response.status, text: async () => text };
   };
   const restoreFetch = warmup.install();
-  const plugin = await runPlugin({ holdMode }, { fresh: false });
+  const plugin = await runPlugin({ holdMode, ...levels }, { fresh: false });
 
   let written = 0;
   let settled = 0;
@@ -234,6 +244,13 @@ async function run(seed) {
   if (platform._unsentTemperatures.size) problems.push('a temperature was left waiting');
   if ([...platform._roomWrites.values()].some((writes) => writes.pending)) problems.push('a queue was left busy');
   if (platform._step) problems.push('a change was left out of the queues');
+  if (levels) {
+    // Once each, whatever came of it: no poll sends a level.
+    ids.flatMap((id) => [`in use 6 ${id}`, `screen 3 ${id}`]).forEach((level) => {
+      const times = warmup.sent().filter((write) => write === level).length;
+      if (times !== 1) problems.push(`"${level}" was sent ${times} times`);
+    });
+  }
 
   platform.shutdown();
   restoreFetch();

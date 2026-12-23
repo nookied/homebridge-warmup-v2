@@ -86,6 +86,20 @@
         "type": "boolean",
         "default": false,
         "description": "Adds a dimmable light, '<room> Screen', for each thermostat that reports a level, for how bright its screen is while nobody is using it. 'Turn off all the lights' then dims the screens too. Some models may accept the command and ignore it; the command has been tried on one device only. Turning this off removes the lights on next launch."
+      },
+      "screenLevelInUse": {
+        "title": "Screen brightness in use",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10,
+        "description": "How bright every thermostat's screen is while somebody is using it, 1 to 10. Sent once, at the next start of Homebridge after you set or change it, so a level set later on a thermostat stays. Leave empty to leave the thermostats as they are. Some models may accept the command and ignore it."
+      },
+      "screenLevelStandby": {
+        "title": "Screen brightness in standby",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10,
+        "description": "How bright every thermostat's screen is while nobody is using it, 0 to 10; 0 is a blank screen that wakes on touch. Sent once, at the next start of Homebridge after you set or change it, so a level set later on a thermostat or from Home stays. Leave empty to leave the thermostats as they are. Works with or without 'Screen brightness as a light'. Some models may accept the command and ignore it."
       }
     }
   }
