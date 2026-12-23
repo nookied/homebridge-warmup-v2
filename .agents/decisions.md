@@ -34,3 +34,4 @@ Decisions that shape the project, newest last. Neutral wording; the owner's own 
 | 28 | 2026-12-22 | A scene switches Frost Protection or Vacation and changes rooms too: what goes first? | The switch. A room's Off sent with a switch going on is not sent |
 | 29 | 2026-12-22 | A switch tapped while a room's change is on its way? | It waits its turn |
 | 30 | 2026-12-22 | Does 4.0 keep the Vacation temperature setting, and holds that survive Frost Protection and Vacation? | No, both are dropped. It narrows decision 23 |
+| 31 | 2026-12-23 | Should the plugin set the brightness of a screen while in use? | Yes, in 4.0, from the plugin configuration only, with no HomeKit control. One level, 1 to 10, for all thermostats, sent once when it is set or changed, so a level set later on a thermostat stays. Left empty, the plugin does not touch it |
