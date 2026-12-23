@@ -485,8 +485,18 @@ Or via Homebridge UI: Plugins tab → search for `homebridge-warmup4ie-v2` → I
 5. `npm version patch|minor|major` — bumps `package.json` and creates a `vX.Y.Z` git tag.
 6. `git push --follow-tags` — pushes the commit + tag.
 7. CI's `release.yml` (triggered by the tag) runs three jobs in turn ([CI / secrets](#ci--secrets)): `test` (lint, tests, smoke), then `publish` (`npm publish`, authenticated by **GitHub OIDC trusted publishing**, no token), then `release` (the GitHub Release). Only `publish` may publish. Provenance is generated automatically — do not re-add `--provenance`.
-   - If publishing fails (`test` or `publish` is red), nothing was published: fix it on a new commit and tag the next version, which during a beta is the next beta.
-   - If only the GitHub release fails, run the failed job again. The version is already on npm, and `publish` does not run twice.
+
+   When a release run goes red:
+
+   | Red | Do |
+   |---|---|
+   | `test` | Nothing was published. If the code is at fault, fix it on a new commit and tag the next version. If not, "Re-run failed jobs" |
+   | `publish` | Look first, after a minute: `npm view homebridge-warmup4ie-v2 versions dist-tags`. A red job can still have published |
+   | ... the version is there | It is out. Do not run it again. Make the GitHub release by hand for that tag, as a prerelease for a beta |
+   | ... it is not there | As for `test` |
+   | `release` | "Re-run failed jobs". The version is on npm |
+
+   Never "Re-run all jobs": `publish` then fails on a version that is out, and `release` is skipped. Never run an older version again once a newer one is out, because it would move `beta` back.
 
 #### Beta releases
 
@@ -516,9 +526,9 @@ A version with a hyphen goes to npm's `beta` channel and is marked as a prerelea
   | `publish`, after `test` | `contents: read`, `id-token: write` | tag check, npm version check, removal of old npm tokens, `npm publish` |
   | `release`, after `publish` | `contents: write` | the GitHub Release |
 
-- **Only `publish` may publish.** It installs nothing and runs nothing of this repository's but `npm publish --ignore-scripts`: no `npm ci`, no npm script, no cache, no files from another job. The tests and development tools, with the many packages they bring in, run in `test`. The third-party release action runs in `release`. Neither can publish. `test/unit/workflows.test.js` guards the main points.
+- **Only `publish` may publish.** It installs nothing and runs nothing of this repository's but `npm publish --ignore-scripts`: no `npm ci`, no npm script, no cache, no files from another job. The tests and development tools, with the many packages they bring in, run in `test`. The third-party release action runs in `release`. Neither can publish. `test/unit/workflows.test.js` holds the `publish` and `release` jobs to their exact text, so a change to either is made there too.
 - The tag has to match the `package.json` version. A version with a hyphen is published with `--tag beta` and marked as a prerelease on GitHub; any other version is published with no `--tag`. Never add `--tag latest`: naming it switches off npm's refusal to publish a prerelease or an older version there.
-- **Every action is pinned to a full commit id**, with the version in a comment. Nothing moves a pin automatically. To move one, look up the commit of the new version with `git ls-remote https://github.com/<owner>/<action>.git 'refs/tags/vX.Y.Z*'` (where two lines come back, the commit is the one ending in `^{}`), change it in both workflow files, and let CI run on a branch before a tag. `softprops/action-gh-release` is only in `release.yml`, so CI does not try it: its first run is at the next tag.
+- **Every action is pinned to a full commit id**, with the version in a comment. Nothing moves a pin automatically. To move one, look up the commit of the new version with `git ls-remote https://github.com/<owner>/<action>.git 'refs/tags/vX.Y.Z*'` (where two lines come back, the commit is the one ending in `^{}`), change it in both workflow files, and let CI run on a branch before a tag. `softprops/action-gh-release` is only in `release.yml`, so CI does not try it: its first run is at the next tag. GitHub sends no alert for an action pinned to a commit, so look the three up by hand before a stable release: is there a security fix newer than the pin?
 - **No npm secret is required.** Publishing uses npm **trusted publishing** (GitHub OIDC), configured on npmjs.com under the package's *Trusted Publisher* settings: org `nookied`, repo `homebridge-warmup-v2`, workflow filename `release.yml`, environment blank. The `publish` job's `id-token: write` permission is the only credential in the path.
   - This replaced a long-lived Granular Access Token in v3.12.0. That token expired silently after 90 days and broke the release with a **`404 Not Found - PUT`** — npm reports a dead or unauthorized token as a missing package, so a 404 on publish means *auth*, not a missing package. Trusted publishing has no expiry, so this cannot recur.
   - **Two traps that both produce that same misleading 404:**
@@ -600,7 +610,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/unit/firmware-and-energy.test.js` | `deriveFirmwareRevision` + `deriveTotalConsumption` (incl. the null-vs-zero contract) |
 | `test/unit/eve-characteristic.test.js` | Eve `TotalConsumption` custom-characteristic definition |
 | `test/unit/vendored-fakegato.test.js` | The only automated coverage `src/vendor/` has. Loads the factory as `src/index.js` does, drives the fs round-trip through `fakegato-storage.js`, and asserts the Drive backend stays gone in source and at runtime. **Do not delete when re-syncing the vendored copy** — eslint ignores that directory and the platform tests mock the module, so nothing else would catch a bad copy, and the runtime failure is silent. |
-| `test/unit/workflows.test.js` | Reads `ci.yml` and `release.yml` as text: every action pinned to a commit, `id-token: write` only in the `publish` job, that job installing nothing, and `npm publish` with `--ignore-scripts`. Nothing else would notice a slip in `release.yml` before a tag is pushed. |
+| `test/unit/workflows.test.js` | Reads both workflow files as text, without comments: every action pinned to a commit; `release.yml` grants nothing by itself and has exactly its three jobs, `publish` and `release` word for word as in the test; `test` and `ci.yml` may only read; no `registry-url`, `environment` or `--tag latest`. **A change to `release.yml` outside the `test` job has to be made in the test too.** Nothing else would notice a slip in it before a tag is pushed. |
 | `test/integration/bootstrap.test.js` | REST login → GraphQL owned[] → callback (full happy + error paths) |
 | `test/integration/poll.test.js` | getStatus refreshes cache; multiple polls don't duplicate |
 | `test/integration/error-recovery.test.js` | Failed poll cache preservation + 401 token-refresh sequence |

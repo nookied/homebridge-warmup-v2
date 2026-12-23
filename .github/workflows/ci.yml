@@ -23,8 +23,9 @@ jobs:
         node: ['22', '24', '26']
 
     steps:
-      # The actions are pinned to the commits release.yml uses, so every push
-      # tries what a release will use. Move a pin in both files.
+      # These two actions are pinned to the commits release.yml uses, so every
+      # push tries them. Move a pin in both files. The release action is only in
+      # release.yml, and only a tag tries it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
