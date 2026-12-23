@@ -346,7 +346,7 @@ and a level set on the thermostat shows in Home. The live API accepted the room 
 with `brightnessStdby` with the setting off and on (2026-12-22, read-only script); the
 case in `test/live/api.test.js` has not been run.
 
-**Screen brightness settings** (decisions 31 and 32): `screenLevelInUse` and `screenLevelStandby`, sent once when set or changed (see "How it runs", point 7). Not yet seen on hardware: that each level reaches the screen, and that one changed on the thermostat survives a restart. The document for the level in use declares the room id `Int!`; so far it has been sent only with `Int`.
+**Screen brightness settings** (decisions 31 and 32): `screenLevelInUse` and `screenLevelStandby`, sent once when set or changed (see "How it runs", point 7). Seen on the Homebridge host (2026-12-23, six rooms): both levels are accepted, the document for the level in use with the room id declared `Int!` included, the level in use shows on the screens, and one set on a thermostat survives a restart with the settings unchanged.
 
 **Not planned:** restoring holds after Frost Protection or Vacation (decision 30). **Not built:** "until next
 heating period".

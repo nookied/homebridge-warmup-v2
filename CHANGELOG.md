@@ -179,8 +179,6 @@ of this entry.
 
 ### Not yet seen on a real thermostat or account
 
-- **The screen brightness settings:** that each level reaches the screen, and
-  that a level changed on a thermostat survives a restart.
 - **A held temperature heating a room.** The one hold tried was below the room's
   temperature. Nor has a hold been watched for longer than `duration`, or the
   wall thermostat during one that heats.

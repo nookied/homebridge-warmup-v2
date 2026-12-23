@@ -212,7 +212,7 @@ Two settings give every thermostat the same screen brightness. They work with or
 - If a send fails, the log names the room and the setting, and the level is sent again at the next start. With the light on, a standby level you set from Home in the meantime stays instead.
 - With the light on, a standby level above 0 is the one **On** returns to, and 0 shows the light off.
 - A value that is not a whole number in its range is warned about at startup and not sent.
-- **Some models may accept the command and ignore it**, so check the screen itself. These settings have not been tried on a thermostat yet.
+- **Some models may accept the command and ignore it**, so check the screen itself. These settings have been tried on one installation only.
 
 ### Modes
 HomeKit thermostats expose four modes; this plugin only uses three:
