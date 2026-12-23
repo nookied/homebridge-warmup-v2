@@ -212,7 +212,7 @@ For 4.0.0 the owner chose to release without running what is left of this sectio
 
 - [ ] All sections passed
 - [ ] Date / tester / version: `_____________________________________________`
-- [ ] Tag created: `git tag v<version>` and `git push --follow-tags` triggered the publish workflow
+- [ ] Released with `npm version patch|minor|major`, then `git push --follow-tags`; the publish workflow started
 - [ ] npm package visible at https://www.npmjs.com/package/homebridge-warmup4ie-v2 with the new version
 - [ ] GitHub Release published
 
@@ -249,7 +249,7 @@ would receive, not a git checkout.
   `fakegato-storage.js`, which the `fs` path shares, so this had to be
   observed rather than inferred.
 - The warmup child bridge is now the second-lightest of six on that host
-  (109 MB, against 231 MB for `slwf-01pro` and 216 MB for the main process).
+  (109 MB, against 231 MB for another plugin and 216 MB for the main process).
   It was the heaviest before this change.
 
 **Note on the estimate**

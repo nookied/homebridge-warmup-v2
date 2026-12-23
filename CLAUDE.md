@@ -163,13 +163,18 @@ homebridge-warmup4ie-v2/
 │   ├── ci.yml                                Lint + test + smoke on Node 22/24/26, every push + PR
 │   └── release.yml                           Tag-driven (v*) npm publish + GitHub Release
 │
+├── src/vendor/fakegato-history/              Eve history, vendored with the Drive backend removed
+├── tools/                                    Maintainer-only probes of a real account
+├── docs/research/                            Research behind 4.0
+├── .agents/                                  Roster, working rules, queue, decisions
+├── NOTICE                                    Attribution
 ├── eslint.config.mjs                         ESLint v9 flat config (commonjs, jest, node globals)
 ├── package.json                              scripts: lint / test / smoke / watch
 ├── config.schema.json                        Homebridge UI form-based config editor
 ├── LICENSE                                   Apache-2.0
 ├── README.md                                 User docs (install, config, supported models, migration)
 ├── CHANGELOG.md                              Keep-a-Changelog format
-├── ROADMAP.md                                Development plan (M1-M7, status per milestone)
+├── ROADMAP.md                                Development plan (M1-M8, status per milestone)
 ├── QA_TESTS.md                               Manual pre-release checklist
 ├── CLAUDE.md                                 This file — project memory
 └── AGENTS.md                                 Pointer → CLAUDE.md
@@ -204,6 +209,11 @@ Two endpoints. REST is used **only** for login; GraphQL handles everything else.
 | Permanent hold | GraphQL `mutation deviceFixed` | `lid: Int!`, `rid: Int!`, `temperature: Int!` (×10) | `permanent` mode. `rid` is declared required: without it Warmup would hold the whole location |
 | Standby screen brightness | GraphQL `mutation deviceAdvanced { id }` | `lid: Int!`, `rid: Int!`, `brightnessStandby: Int!` (0–10) | With `enableScreenBrightness` or `screenLevelStandby`. Read back as `parameters.brightnessStdby`, which the room query asks for only with `enableScreenBrightness` on |
 | Screen brightness in use | GraphQL `mutation deviceAdvanced { id }` | `lid: Int!`, `rid: Int!`, `brightness: Int!` (1–10) | Only with `screenLevelInUse`. Not read back |
+| Child lock | GraphQL `mutation deviceAdvanced { id }` | `lid: Int!`, `rid: Int!`, `lock: Boolean!` | The Lock tile |
+| Frost Protection on | GraphQL `mutation deviceFrost` | `lid` | Whole location |
+| Frost Protection off | GraphQL `mutation deviceProgram` | `lid` | Whole location, back to the schedule. Sent only when a room may be in frost |
+| Vacation on | GraphQL `mutation deviceHoliday` | `lid`, `temperature`, `days`, `start`, `end` | Whole location, 5 °C for 365 days |
+| Vacation off | GraphQL `mutation cancelHoliday` | `lid` | Whole location, sent without asking first |
 
 Every per-room method (`setRoomAuto`, `setRoomOff`, `setTargetTemperature`, `setRoomFixed`, `setRoomChildLock`, `setRoomStandbyBrightness`, `setRoomInUseBrightness`) refuses to send unless the room id is a positive whole number, through one check, `requireRoomId`. The documents for schedule, Off and override declare `$rid: Int`, which the schema lets a request leave out, meaning the whole location. The whole-location methods take no room id.
 
@@ -215,9 +225,9 @@ Temperatures from the GraphQL API are integers in tenths of °C on `Room` (`195`
 
 ## Live API field survey (2026-08-28)
 
-Probed against a real 6-room account (Portugal, six Warmup devices, all
+Probed against a real 6-room account (six Warmup devices, all
 `type="rsw"`, firmware `29.175` / `28.166`) using
-`scratchpad/probe-fields.js`, one field group per query so a gateway rejection
+`tools/probe-fields.js`, one field group per query so a gateway rejection
 isolates itself. **Every group below was accepted** — unlike `user.location(id:)`,
 which still 409s.
 
@@ -354,7 +364,7 @@ turned on in the app.
 light moves the screen, level 0 leaves the standby screen blank and a touch wakes it,
 and a level set on the thermostat shows in Home. The live API accepted the room query
 with `brightnessStdby` with the setting off and on (2026-12-22, read-only script); the
-case in `test/live/api.test.js` has not been run.
+case in `test/live/api.test.js` passed on 2026-12-23, with the other read-only live tests.
 
 **Screen brightness settings** (decisions 31 and 32): `screenLevelInUse` and `screenLevelStandby`, sent once when set or changed (see "How it runs", point 7). Seen on the Homebridge host (2026-12-23, six rooms): both levels are accepted, the document for the level in use with the room id declared `Int!` included, the level in use shows on the screens, and one set on a thermostat survives a restart with the settings unchanged.
 
@@ -552,9 +562,9 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 
 | Bump | When | Examples |
 |------|------|---|
-| **MAJOR** (`X.0.0`) | Breaking change to config keys, HomeKit accessory shape, or user-visible behaviour | v3.0: per-room Off (was location-wide) |
+| **MAJOR** (`X.0.0`) | Breaking change to config keys, HomeKit accessory shape, or user-visible behaviour | v3.0: per-room Off (was location-wide); v4.0: permanent hold |
 | **MINOR** (`X.Y.0`) | New feature (multi-location, new HomeKit service, etc.) | v2.1: config.schema.json, HAP error categorization |
-| **PATCH** (`X.Y.Z`) | Bug fix, dependency bump, doc-only change | (none yet on this fork) |
+| **PATCH** (`X.Y.Z`) | Bug fix, dependency bump, doc-only change | v3.13.2: attribution and doc fixes |
 
 ## Known issues / tech debt
 
@@ -621,6 +631,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `test/unit/eve-characteristic.test.js` | Eve `TotalConsumption` custom-characteristic definition |
 | `test/unit/vendored-fakegato.test.js` | The only automated coverage `src/vendor/` has. Loads the factory as `src/index.js` does, drives the fs round-trip through `fakegato-storage.js`, and asserts the Drive backend stays gone in source and at runtime. **Do not delete when re-syncing the vendored copy** — eslint ignores that directory and the platform tests mock the module, so nothing else would catch a bad copy, and the runtime failure is silent. |
 | `test/unit/workflows.test.js` | Reads both workflow files as text, without comments: every action pinned to a commit; `release.yml` grants nothing by itself and has exactly its three jobs, `publish` and `release` word for word as in the test; `test` and `ci.yml` may only read; no `registry-url`, `environment` or `--tag latest`. **A change to `release.yml` outside the `test` job has to be made in the test too.** Nothing else would notice a slip in it before a tag is pushed. |
+| `test/integration/platform-state.test.js` | Missing config, failed bootstrap, multi-instance isolation, and the tiles and writes of the platform |
 | `test/integration/bootstrap.test.js` | REST login → GraphQL owned[] → callback (full happy + error paths) |
 | `test/integration/poll.test.js` | getStatus refreshes cache; multiple polls don't duplicate |
 | `test/integration/error-recovery.test.js` | Failed poll cache preservation + 401 token-refresh sequence |
@@ -656,7 +667,7 @@ This fork starts at **2.0.0** as a tribute to the original v1.x lineage. From th
 | `README.md` | User-facing docs (install, config, supported models, migration) |
 | `QA_TESTS.md` | Manual pre-release checklist |
 | `CHANGELOG.md` | Release history (Keep a Changelog) |
-| `ROADMAP.md` | Development plan (M1–M7, with shipped/open status per milestone) |
+| `ROADMAP.md` | Development plan (M1–M8, with shipped/open status per milestone) |
 | `AGENTS.md` | Pointer to this file and to `.agents/` |
 | `.agents/` | Roster, working rules, queue, decisions and seat briefs. Excluded from the npm tarball; `.agents/local/` is git-ignored too |
 | `CLAUDE.md` | This file — project memory for Claude Code |

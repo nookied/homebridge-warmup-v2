@@ -1,6 +1,6 @@
 # Research: permanent hold and display settings
 
-Researched 2026-12-22 against v3.13.2. **Nothing here has been tested on a real
+Researched 2026-12-22 against v3.13.2, before the build; what has since been seen on hardware is in [CLAUDE.md](../../CLAUDE.md#planned-40-permanent-hold-agreed-2026-12-22-not-built-yet). **Nothing here has been tested on a real
 thermostat yet**; `tools/probe-hold.js` exists to do that (see [Next step](#next-step)).
 
 ## The problem

@@ -79,7 +79,7 @@
         "title": "Hide standalone air-temp sensor",
         "type": "boolean",
         "default": false,
-        "description": "Hides the standalone 'Air' temperature-sensor tile. The air reading is still surfaced via the Thermostat's CurrentTemperature characteristic, so for users in air-sensor mode this just removes a redundant tile. Leave disabled if your device runs in floor-sensor mode (Thermostat then reports floor temp and the air tile is the only way to see air temp). Cached air-sensor services are removed on next launch."
+        "description": "Hides the separate temperature tile, which shows the reading the Thermostat does not: '<room> Air' or '<room> Floor'. With an air-mode thermostat and no floor probe it repeats the Thermostat's reading and is safe to hide. Otherwise it is the only place to see that second temperature. The log says at startup which rooms have a redundant tile. Cached services are removed on next launch."
       },
       "enableScreenBrightness": {
         "title": "Screen brightness as a light",

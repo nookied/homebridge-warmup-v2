@@ -82,14 +82,14 @@ Add a platform entry to your Homebridge `config.json`:
 | `name` | yes | — | Display name in Homebridge logs |
 | `username` | yes | — | Your my.warmup.com email |
 | `password` | yes | — | Your my.warmup.com password |
-| `refresh` | no | `60` | API polling interval, seconds. A change made from HomeKit is also read back about 2 seconds later, and again about 15 seconds later |
+| `refresh` | no | `60` | API polling interval, seconds, `30` to `600`. A change made from HomeKit is also read back about 2 seconds later, and again about 15 seconds later |
 | `holdMode` | no | `"permanent"` | What a temperature set in HomeKit does. `"permanent"`: it stays until Auto, Off or another temperature. `"timed"`: it lasts `duration` minutes, then the schedule resumes. Any other value counts as `"permanent"` and is warned about once at startup. See [Temperature changes](#temperature-changes) |
-| `duration` | no | `60` | Only with `"holdMode": "timed"` — override duration, minutes: how long a temperature change stays active before the schedule resumes |
+| `duration` | no | `60` | Only with `"holdMode": "timed"` — override duration, minutes, `5` to `1440`: how long a temperature change stays active before the schedule resumes |
 | `disableChildLock` | no | `false` | Hide the per-thermostat **Lock** tile, if you don't want it or your thermostat ignores the lock command. Removes any cached lock services on next launch. |
 | `disableVacationSwitch` | no | `false` | Hide the location-wide **Vacation Mode** switch. Removes the cached accessory on next launch. |
 | `disableFrostSwitch` | no | `false` | Hide the location-wide **Frost Protection** switch. Removes the cached accessory on next launch. |
 | `disableHistory` | no | `false` | Turn off the Eve.app history graphs. **Worth enabling if you don't use Eve** — it skips a history service per room, its timer, and the history files written periodically to the Homebridge storage directory, which is worth having on an SD-card host. See [Memory use](#memory-use) below. No HomeKit characteristic changes either way. |
-| `disableAirSensor` | no | `false` | Hide the standalone **"Air"** temperature-sensor tile. See [Which temperature am I looking at?](#which-temperature-am-i-looking-at) — if your thermostat is in **air** mode the tile duplicates the Thermostat exactly and you can safely turn it off; in **floor** mode it is the only place to see air temperature. Removes any cached air-sensor services on next launch. |
+| `disableAirSensor` | no | `false` | Hide the separate temperature tile (`<room> Air` or `<room> Floor`). Safe if your thermostat is in **air** mode with no floor probe, as the tile then repeats the Thermostat; otherwise it is the only place to see the second temperature. See [Which temperature am I looking at?](#which-temperature-am-i-looking-at). Removes any cached services on next launch. |
 | `enableScreenBrightness` | no | `false` | Add a dimmable light per thermostat for the brightness of its screen. See [Screen brightness](#screen-brightness). Turning it off again removes the lights on next launch. |
 | `screenLevelInUse` | no | empty | How bright every thermostat's screen is while in use, `1` to `10`. Sent once when set or changed; empty, the plugin does not touch it. See [Screen brightness levels](#screen-brightness-levels) |
 | `screenLevelStandby` | no | empty | The same while nobody is using the screen, `0` to `10`; on the one thermostat tried, `0` was blank and woke on touch. See [Screen brightness levels](#screen-brightness-levels) |
@@ -101,7 +101,7 @@ on* — which depends on how the thermostat was commissioned:
 
 | Device sensor mode | Thermostat tile shows | The `Air` tile shows |
 |---|---|---|
-| **Air** | air temperature | the same value — redundant, safe to hide |
+| **Air** | air temperature | the same value, safe to hide, unless a floor probe is fitted (see below) |
 | **Floor** | floor temperature | air temperature — the only place to see it |
 
 **Since v3.13 the plugin tells you**, once per startup, in the Homebridge log:
@@ -146,13 +146,12 @@ If you don't use Eve.app you can skip the history service entirely:
 "disableHistory": true
 ```
 
-That saves a few more MB of memory and a little startup time. Nothing else
+That saves a little memory and startup time. Nothing else
 changes — every HomeKit control and reading behaves identically, and history
 already written to disk is left untouched, so you can turn it back on later.
 
-**A config change only reaches a plugin running in a child bridge after a full
-Homebridge restart.** Restarting just the child bridge respawns it from the
-config the parent already holds in memory, so the edit appears to do nothing.
+**Restart all of Homebridge after a config change.** Restarting only the child
+bridge can start the plugin with the old settings.
 
 ## Recommended: enable Child Bridge
 
@@ -272,6 +271,8 @@ At startup the plugin logs in to Warmup and reads your rooms. Until that has wor
 
 Both switches are for the whole house, not one room. A switch shows on when any room reports that mode.
 
+- **Vacation Mode on sets the whole house to 5 °C for 365 days**, or until you turn it off. For another temperature or length, use the Warmup app.
+- **Vacation Mode off is sent even when no vacation is running.** What Warmup then does to rooms that are held or Off is not known, so keep it out of scenes that run regularly.
 - **Frost Protection off is one command that returns the whole house to its schedule**, rooms that were held or Off included. In `permanent` mode a later Heat then holds the last temperature chosen for the room. When, as far as the plugin can tell, no room is in Frost Protection, it sends nothing.
 - **The plugin recognises Frost Protection by a name that has not been checked on a real account.** If its switch goes back to Off by itself while the house is in Frost Protection, turn it off in the Warmup app.
 - **After Vacation Mode off, Warmup decides** what each room returns to.
@@ -297,6 +298,7 @@ Tapping Off on one HomeKit thermostat affects only that room. v2 (and the upstre
 - An override already running is left to finish on its own timer, unless you change the room: Heat turns it into a held temperature.
 - **A held temperature ends when Frost Protection is turned off**, as every room goes back to its schedule.
 - A temperature on its own, and Heat without one, can take a moment longer: the plugin first [asks Warmup](#when-the-plugin-asks-warmup-first) what the room is doing, and shows an error if it cannot.
+- **The child lock now works.** Up to 3.13.2 Warmup refused the command. A scene or automation that sets the lock can now lock a thermostat's screen; unlock it from the same tile.
 - Accessories, services and names are unchanged.
 
 To keep temperature changes timed, set `"holdMode": "timed"`. Temperatures and modes then work as in 3.x, except that Off wins over a temperature sent with it, and Heat goes by what the room is doing now, not by the last poll. A scene with Heat or Auto that was saved in `permanent` mode from the tile of an Off room then starts an override at the number it recorded. The other fixes apply in both modes; see the [CHANGELOG](CHANGELOG.md).
@@ -343,7 +345,7 @@ This plugin uses the **first** Warmup location returned by the GraphQL `user.own
 If you switch the active Warmup account/location after the plugin has run, the Vacation Mode and Frost Protection switches that were created for the previous location are auto-removed at the next reconcile (since v3.9). Earlier versions would leave the old switches lingering in HomeKit until you removed them manually.
 
 ### "Wi-Fi Thermostat" shows as the model in Home app
-We currently set `Model = "Wi-Fi Thermostat"` because Warmup's cloud payload is still legacy-shaped around `Thermostat4iE` and does not give this plugin a reliable marketing model name for every supported device. A future GraphQL metadata pass may use firmware/device fields where available. If you want the actual model badge today, you can edit the accessory in the Home app.
+We currently set `Model = "Wi-Fi Thermostat"` because Warmup's cloud payload is still legacy-shaped around `Thermostat4iE` and does not give this plugin a reliable marketing model name for every supported device. If you want the actual model badge today, you can edit the accessory in the Home app.
 
 ### `floor2Temp` is always 0 / null on my 6iE / Element / Terra
 That's expected — only the 4iE has dual floor probes. Single-probe models return null/zero for the unused channel.
@@ -362,14 +364,15 @@ If you don't want the lock tile, or your thermostat ignores the command (no `Set
 Set `"disableVacationSwitch": true` and/or `"disableFrostSwitch": true` in your config. The cached accessories are unregistered on the next reconcile and disappear from the Home app.
 
 ### Live API debugging
+Add the line `DEBUG=warmup4ie*` to `/etc/default/homebridge` (a Linux install with the Homebridge service), restart Homebridge, and watch the log in the Homebridge UI. Remove the line afterwards:
+
 ```bash
-DEBUG=warmup4ie* sudo -E systemctl restart homebridge
-sudo journalctl -u homebridge -f
+sudo systemctl restart homebridge
 ```
 
 ## Privacy & data
 
-- Your my.warmup.com **email and password** are kept locally in `config.json` and sent only to `api.warmup.com` (login) and `apil.warmup.com` (data). They never leave your Homebridge host except over TLS to Warmup.
+- Your my.warmup.com **email and password** are kept locally in `config.json` and sent only to `api.warmup.com`, to log in; everything else goes to `apil.warmup.com` with an access token. They never leave your Homebridge host except over TLS to Warmup.
 - After login, a per-user **access token** is held in memory (not on disk) and refreshed on 401.
 - The `app-token` header value baked into the source (`src/lib/warmup4ie.js`) is the **static token that ships with the Warmup mobile app** — extracted from public traffic captures. It identifies the client to Warmup's gateway; it is not a per-user secret and is the same value every Warmup app installation sends. Its presence in the public repository is intentional and not a credential leak.
 - This plugin does not phone home to any third-party telemetry; the only network calls are to Warmup.

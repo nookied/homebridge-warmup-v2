@@ -12,14 +12,14 @@ The audit unlocked a **major architectural finding**: the REST API endpoint used
 ## TL;DR — three bets
 
 1. **GraphQL transport is shipped** (`apil.warmup.com/graphql`), with REST kept only for `userLogin`. It unlocked per-room off and explicit override duration in minutes. More GraphQL-only features remain available for later milestones. *Source of truth: [`jondarrer/warmup-api/warmup-schema.graphql`](https://github.com/jondarrer/warmup-api/blob/main/warmup-schema.graphql).*
-2. **Migrate to Dynamic Platform.** Still required for Homebridge Verified. Fixes "accessories rebuilt every restart" reset behaviour and unlocks fakegato-history.
+2. **Dynamic platform is shipped** (v3.1). It fixed "accessories rebuilt every restart" and unlocked fakegato-history.
 3. **`config.schema.json` is shipped** so users get a form-based config editor in the Homebridge UI.
 
 Everything else is incremental polish on top of those three.
 
 ---
 
-## Where we are today (v3.13.2)
+## Where we are today (v4.0.0)
 
 ✅ **Homebridge Verified** (2026-08-30). GraphQL transport, per-room hard-off, explicit override duration in minutes, native fetch transport, token refresh, surfaced HAP errors, debounced HomeKit writes, config UI schema, labelled secondary temperature reading, full offline test suite, opt-in live tests, CI on Node 22/24/26, tag-driven npm publish with provenance via OIDC trusted publishing (no npm token), Apache-2.0 LICENSE, README + CHANGELOG + QA_TESTS, fork-isolated from upstream, and a single runtime dependency (`debug`) since `fakegato-history` was vendored in v3.13.1.
 
@@ -27,36 +27,11 @@ Everything else is incremental polish on top of those three.
 
 ---
 
-## Next: 4.0 — a temperature you set stays set
+## 4.0.0: a temperature you set stays set
 
-**Not released. The main change is built and not yet tried on hardware.** The order of work and each item's status are in the [queue](.agents/queue.md); the design is in [CLAUDE.md](CLAUDE.md#planned-40-permanent-hold-agreed-2026-12-22-not-built-yet) and the plan in [the permanent-hold package](.agents/handoffs/permanent-hold.md). It is a major version because it changes what a HomeKit action does for existing users.
+Released 2026-12-23, without a beta ([decision 36](.agents/decisions.md)). `holdMode` is `permanent` by default; `timed` keeps the 3.x behaviour. It also brings the working child lock, an optional Screen light, two screen brightness settings, and a start that is tried again. What it does is in the [README](README.md#temperature-changes); what has not been seen on real hardware is in the [CHANGELOG](CHANGELOG.md) entry.
 
-A new `holdMode` setting, `permanent` by default; `timed` keeps the 3.x behaviour. In `permanent`:
-
-- A temperature change holds until you choose Auto or Off.
-- Heat holds the temperature you last chose or, without one, the room's Warmup comfort temperature.
-- Auto follows the schedule.
-- A temperature sent on its own to a room that is Off, or under Frost Protection or Vacation, leaves the room as it is and is used at the next Heat.
-- Turning Frost Protection off returns rooms to their schedule. Restoring holds is not planned ([decision 30](.agents/decisions.md)).
-
-**Also written and unreleased**, shipping with 4.0: Warmup is read back about two and fifteen seconds after a change; Off wins over a temperature sent with it.
-
-| Step | Status (2026-12-22) |
-|---|---|
-| Read-only check on real hardware | Done |
-| Write test on one real room (`tools/probe-hold.js --write`) | Done: a hold works in Warmup; child lock found broken |
-| Build permanent hold | Built; review and a check on real hardware to come |
-| Child lock fix | Built; a lock and unlock seen on a real thermostat |
-| Frost and Vacation notes, release text, check on a real host | After the build |
-| 4.0.0, with no beta | Agreed (decision 36); not yet tagged |
-
-**One release** ([decision 23](.agents/decisions.md)). 4.0 also holds: fixes for a failed start and for Frost Protection switched off when it is not on, screen brightness as an optional dimmable light, off by default, and two optional configuration levels for screen brightness, in use and in standby ([decisions 31 and 32](.agents/decisions.md)).
-
-**Not scheduled:** holding "until the next heating period".
-
-**Agreed for 4.0:** an Off room's tile shows the temperature Heat would hold, instead of 5 °C ([decision 34](.agents/decisions.md)).
-
-**Open:** what Apple Home and Siri actually send for scenes.
+**Not scheduled:** holding "until the next heating period". **Not planned:** restoring holds after Frost Protection or Vacation ([decision 30](.agents/decisions.md)). **Open:** what Apple Home and Siri send for scenes.
 
 ---
 
@@ -260,7 +235,7 @@ A grab bag of features ranging from purely additive (no GraphQL changes) to "nee
 | **`FirmwareRevision` from `appFw`** | ✅ shipped v3.5.0 | ~30 min | Real device firmware on the (i) info card (validated against HAP's SemVer-ish regex; falls back to plugin version on anything weird). |
 | **Child lock toggle** | ✅ shipped v3.7.0 | ~1 h | `Service.LockMechanism` per Thermostat → `deviceAdvanced(lid, rid, lock: Boolean!)`. Disables the physical touch screen. |
 | **Sensor offsets via Eve admin tab** | 🚫 won't fix | ~2 h | Niche admin task. The path through Eve's admin tab + custom Eve characteristics adds dependencies for marginal user value. Use the Warmup app. |
-| **Display brightness control** | agreed for 4.0 | — | An optional dimmable light per thermostat, off by default ([decision 21](.agents/decisions.md)). Apple Home shows it as a light, so "turn off all the lights" dims it too. Also in 4.0: a level in use and a default standby level in the plugin configuration ([decisions 31 and 32](.agents/decisions.md)). |
+| **Display brightness control** | ✅ shipped v4.0.0 | — | An optional dimmable light per thermostat, off by default ([decision 21](.agents/decisions.md)). Apple Home shows it as a light, so "turn off all the lights" dims it too. Also in 4.0: a level in use and a default standby level in the plugin configuration ([decisions 31 and 32](.agents/decisions.md)). |
 | **Schedule introspection (read-only)** | 🚫 won't fix | ~1 h | HomeKit has no thermostat-schedule UI. Data would only sit in `accessory.context` for power users via Eve/HA. Warmup app's schedule editor beats anything we could surface here. |
 
 ---
